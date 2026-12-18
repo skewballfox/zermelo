@@ -30,6 +30,8 @@ cargo test --workspace
 
 Lint levels are set in `[workspace.lints]` in the root `Cargo.toml`.
 
+The prek hooks in `.pre-commit-config.yaml` run these checks: formatting and clippy before each commit, and the tests before each push. To install them, run `prek install`.
+
 If you changed `crates/zermelo-driver`, also run these commands in that directory. Its `rust-toolchain.toml` selects the pinned nightly.
 
 ```sh

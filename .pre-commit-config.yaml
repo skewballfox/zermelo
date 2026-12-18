@@ -1,0 +1,53 @@
+# Hooks for prek (https://github.com/j178/prek). Install them with:
+#   prek install
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit]
+
+repos:
+  - repo: builtin
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-toml
+      - id: check-yaml
+      - id: check-merge-conflict
+
+  - repo: local
+    hooks:
+      - id: cargo-fmt
+        name: cargo fmt
+        entry: cargo fmt --all --check
+        language: system
+        types: [rust]
+        exclude: ^(crates/zermelo-driver|fixtures)/
+        pass_filenames: false
+
+      - id: cargo-clippy
+        name: cargo clippy
+        entry: cargo clippy --workspace --all-targets -- -D warnings
+        language: system
+        files: ^(Cargo\.(toml|lock)|crates/(?!zermelo-driver/).*\.(rs|toml))$
+        pass_filenames: false
+
+      # The driver directory selects the pinned nightly, so the commands run there.
+      - id: driver-fmt
+        name: cargo fmt (driver)
+        entry: sh -c 'cd crates/zermelo-driver && cargo fmt --check'
+        language: system
+        files: ^crates/zermelo-driver/.*\.rs$
+        pass_filenames: false
+
+      - id: driver-clippy
+        name: cargo clippy (driver)
+        entry: sh -c 'cd crates/zermelo-driver && cargo clippy -- -D warnings'
+        language: system
+        files: ^crates/(zermelo-driver|zermelo-mir|zermelo-core)/
+        pass_filenames: false
+
+      - id: cargo-test
+        name: cargo test
+        entry: cargo test --workspace
+        language: system
+        files: ^(Cargo\.(toml|lock)|crates/|fixtures/)
+        pass_filenames: false
+        stages: [pre-push]
