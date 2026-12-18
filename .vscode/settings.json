@@ -1,0 +1,7 @@
+{
+  "rust-analyzer.linkedProjects": [
+    "Cargo.toml",
+    "crates/zermelo-driver/Cargo.toml"
+  ],
+  "rust-analyzer.rustc.source": "discover"
+}
