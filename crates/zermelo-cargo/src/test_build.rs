@@ -1,0 +1,271 @@
+use std::fs;
+use std::io::{self, BufReader};
+use std::process::{Command, Stdio};
+
+use camino::{Utf8Path, Utf8PathBuf};
+use cargo_metadata::Message;
+use serde::{Deserialize, Serialize};
+use zermelo_core::{
+    Config, Cost, Fact, Facts, Fingerprint, GetError, Outcome, PackageName, Provider, TargetName,
+    TestName, Unknown, known,
+};
+
+use crate::process::{CommandError, program_name, stdout_of};
+use crate::{BuildGraphProvider, CargoConfig, MissingConfig, PackageKey};
+
+/// One test executable that the instrumented build made.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TestBinary {
+    /// The package of the executable.
+    pub package: PackageName,
+    /// The Cargo target of the executable.
+    pub target: TargetName,
+    /// The path of the executable.
+    pub executable: Utf8PathBuf,
+    /// The package directory. Tests run in this directory, as with `cargo test`.
+    pub manifest_dir: Utf8PathBuf,
+    /// The tests in the executable. Ignored tests are not included.
+    pub tests: Vec<TestName>,
+}
+
+/// A test target that zermelo cannot use, and the reason.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SkippedTarget {
+    /// The package of the target.
+    pub package: PackageName,
+    /// The target.
+    pub target: TargetName,
+    /// Why zermelo cannot use the target.
+    pub reason: String,
+}
+
+/// The test executables of the workspace, built with coverage
+/// instrumentation.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct InstrumentedTests {
+    /// The executables that zermelo can use.
+    pub binaries: Vec<TestBinary>,
+    /// The targets that zermelo cannot use.
+    pub skipped: Vec<SkippedTarget>,
+}
+
+impl Fact for InstrumentedTests {
+    const KIND: &'static str = "instrumented-tests";
+}
+
+impl InstrumentedTests {
+    /// Returns the number of tests in all executables.
+    ///
+    /// ```
+    /// use zermelo_cargo::InstrumentedTests;
+    ///
+    /// let tests = InstrumentedTests { binaries: Vec::new(), skipped: Vec::new() };
+    /// assert_eq!(tests.test_count(), 0);
+    /// ```
+    #[must_use]
+    pub fn test_count(&self) -> usize {
+        self.binaries.iter().map(|binary| binary.tests.len()).sum()
+    }
+}
+
+/// An error from [`InstrumentedTestsProvider`].
+#[derive(Debug, thiserror::Error)]
+pub enum InstrumentedTestsError {
+    /// The configuration is missing.
+    #[error(transparent)]
+    Config(#[from] MissingConfig),
+    /// A fact that the provider needs is not available.
+    #[error(transparent)]
+    Get(#[from] GetError),
+    /// cargo did not start, or a pipe failed.
+    #[error("cannot run the instrumented test build")]
+    Io(#[from] io::Error),
+    /// A command failed.
+    #[error(transparent)]
+    Command(#[from] CommandError),
+    /// cargo wrote a build artifact for a package that is not in the build graph.
+    #[error("cargo built an unknown package {0}")]
+    UnknownPackage(PackageKey),
+}
+
+/// Builds the test executables of the workspace with
+/// `-C instrument-coverage`, and lists their tests.
+///
+/// The build uses the directory `<target>/zermelo/instrumented`. Thus it does
+/// not change the normal build. The compiler output goes to
+/// `<target>/zermelo/logs/test-build.log`.
+///
+/// If the build fails, the result is [`Outcome::Unknown`].
+///
+/// ```no_run
+/// use zermelo_cargo::{CargoConfig, InstrumentedTestsProvider};
+/// use zermelo_core::{Config, Cx, Facts, MemoryCache};
+///
+/// let mut config = Config::default();
+/// config.insert(CargoConfig::new("Cargo.toml"));
+/// let mut cx = Cx::new(Facts::new(Box::new(MemoryCache::default())), config);
+/// let tests = cx.get::<InstrumentedTestsProvider>(&()).unwrap().known().unwrap();
+/// println!("{} tests", tests.test_count());
+/// ```
+#[derive(Default)]
+pub struct InstrumentedTestsProvider;
+
+impl Provider for InstrumentedTestsProvider {
+    type Key = ();
+    type Output = InstrumentedTests;
+    type Error = InstrumentedTestsError;
+    const NAME: &'static str = "instrumented-tests";
+    const PERSIST: bool = false;
+
+    fn fingerprint(&self, _: &mut Facts, _: &Config, (): &()) -> Result<Fingerprint, Self::Error> {
+        Ok(Fingerprint::of_str("instrumented-tests"))
+    }
+
+    fn estimate(&self, _: &Config, (): &()) -> Cost {
+        Cost::moderate().with_note("builds the tests with coverage instrumentation")
+    }
+
+    fn compute(
+        &self,
+        facts: &mut Facts,
+        config: &Config,
+        (): &(),
+    ) -> Result<Outcome<InstrumentedTests>, Self::Error> {
+        let cargo = config.get::<CargoConfig>().ok_or(MissingConfig)?;
+        let graph = known!(facts.get::<BuildGraphProvider>(config, &())?);
+        let zermelo_dir = graph.target_dir.join("zermelo");
+        let log_path = zermelo_dir.join("logs").join("test-build.log");
+        fs::create_dir_all(zermelo_dir.join("logs"))?;
+
+        facts.progress("building the tests with coverage instrumentation");
+        let mut rustflags = cargo.rustflags.clone();
+        rustflags.extend(["-C".to_owned(), "instrument-coverage".to_owned()]);
+        let mut command = Command::new(&cargo.cargo);
+        command
+            .args([
+                "test",
+                "--workspace",
+                "--no-run",
+                "--message-format=json-render-diagnostics",
+                "--manifest-path",
+            ])
+            .arg(&cargo.manifest_path)
+            .env("CARGO_TARGET_DIR", zermelo_dir.join("instrumented"))
+            .env("CARGO_ENCODED_RUSTFLAGS", rustflags.join("\u{1f}"))
+            .env_remove("RUSTFLAGS")
+            .stdout(Stdio::piped())
+            .stderr(fs::File::create(&log_path)?);
+        let mut child = command.spawn().map_err(|source| CommandError::Spawn {
+            program: program_name(&command),
+            source,
+        })?;
+
+        let mut built = Vec::new();
+        if let Some(stdout) = child.stdout.take() {
+            for message in Message::parse_stream(BufReader::new(stdout)) {
+                if let Message::CompilerArtifact(artifact) = message?
+                    && let (true, Some(executable)) = (artifact.profile.test, artifact.executable)
+                {
+                    built.push((
+                        PackageKey::new(artifact.package_id.repr),
+                        artifact.target.name,
+                        executable,
+                    ));
+                }
+            }
+        }
+        if !child.wait()?.success() {
+            return Ok(Outcome::Unknown(
+                Unknown::new("the instrumented test build failed")
+                    .with_hint(format!("See {log_path} for the compiler output.")),
+            ));
+        }
+
+        let list_profile = zermelo_dir.join("logs").join("list-%p.profraw");
+        let mut binaries = Vec::new();
+        let mut skipped = Vec::new();
+        for (key, target, executable) in built {
+            let package = graph
+                .package(&key)
+                .ok_or_else(|| InstrumentedTestsError::UnknownPackage(key.clone()))?;
+            let target = TargetName::new(target);
+            match list_tests(&executable, &package.manifest_dir, &list_profile) {
+                Ok(tests) => binaries.push(TestBinary {
+                    package: package.name.clone(),
+                    target,
+                    executable,
+                    manifest_dir: package.manifest_dir.clone(),
+                    tests,
+                }),
+                Err(err) => skipped.push(SkippedTarget {
+                    package: package.name.clone(),
+                    target,
+                    reason: format!("cannot list its tests (custom test harness?): {err}"),
+                }),
+            }
+        }
+        remove_list_profiles(&zermelo_dir.join("logs"));
+        Ok(Outcome::Known(InstrumentedTests { binaries, skipped }))
+    }
+}
+
+fn list_tests(
+    executable: &Utf8Path,
+    dir: &Utf8Path,
+    profile: &Utf8Path,
+) -> Result<Vec<TestName>, CommandError> {
+    let list = |ignored: bool| {
+        let mut command = Command::new(executable);
+        command
+            .args(["--list", "--format", "terse"])
+            .current_dir(dir)
+            .env("LLVM_PROFILE_FILE", profile);
+        if ignored {
+            command.arg("--ignored");
+        }
+        stdout_of(&mut command).map(|out| parse_test_list(&out))
+    };
+    let ignored = list(true)?;
+    Ok(list(false)?
+        .into_iter()
+        .filter(|name| !ignored.contains(name))
+        .collect())
+}
+
+/// Reads the output of `<test binary> --list --format terse`. Benchmarks are
+/// not included.
+fn parse_test_list(output: &str) -> Vec<TestName> {
+    output
+        .lines()
+        .filter_map(|line| line.strip_suffix(": test"))
+        .map(TestName::new)
+        .collect()
+}
+
+fn remove_list_profiles(dir: &Utf8Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("list-") && name.ends_with(".profraw") {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_list_keeps_tests_and_drops_benchmarks() {
+        let output = "tests::adds: test\nbenches::fast: bench\nit::nested::case: test\n";
+        let names: Vec<_> = parse_test_list(output)
+            .iter()
+            .map(|n| n.as_str().to_owned())
+            .collect();
+        assert_eq!(names, ["tests::adds", "it::nested::case"]);
+    }
+}

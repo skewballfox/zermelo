@@ -1,0 +1,216 @@
+use zermelo_cargo::{PerTestCoverage, PerTestCoverageProvider, RegionIndex, Scope};
+use zermelo_core::{
+    BoxError, Check, CheckId, Cx, Finding, Level, Outcome, Requirement, Soundness, Subject, TestId,
+    known,
+};
+
+/// Finds passed tests whose library coverage is a subset of the library
+/// coverage of one other passed test.
+///
+/// The check is a heuristic. Two tests can run the same code with different
+/// values, or check different results.
+///
+/// When two tests have the same coverage, the check reports only the test
+/// with the greater name. Thus the check never suggests that you remove both.
+///
+/// ```
+/// use zermelo_checks::CoverageSubsumed;
+/// use zermelo_core::{Check, Level};
+///
+/// assert_eq!(CoverageSubsumed.level(), Level::Fast);
+/// ```
+pub struct CoverageSubsumed;
+
+const ID: CheckId = CheckId::new("coverage-subsumed");
+const SHOWN_SUPERSETS: usize = 3;
+
+impl Check for CoverageSubsumed {
+    fn id(&self) -> CheckId {
+        ID
+    }
+
+    fn summary(&self) -> &'static str {
+        "Finds tests whose library coverage another test also has."
+    }
+
+    fn level(&self) -> Level {
+        Level::Fast
+    }
+
+    fn soundness(&self) -> Soundness {
+        Soundness::Heuristic
+    }
+
+    fn requires(&self) -> Vec<Requirement> {
+        vec![Requirement::of::<PerTestCoverageProvider>(())]
+    }
+
+    fn run(&self, cx: &mut Cx) -> Result<Outcome<Vec<Finding>>, BoxError> {
+        let coverage = known!(cx.get::<PerTestCoverageProvider>(&())?);
+        Ok(Outcome::Known(coverage_subsumed(&coverage)))
+    }
+}
+
+struct LibrarySet<'a> {
+    test: &'a TestId,
+    regions: Vec<RegionIndex>,
+}
+
+/// Returns the findings of [`CoverageSubsumed`] for `coverage`.
+///
+/// The function ignores tests that failed, tests without coverage data, and
+/// tests that run no library code.
+///
+/// ```
+/// use zermelo_cargo::PerTestCoverage;
+///
+/// let empty = PerTestCoverage { files: Vec::new(), regions: Vec::new(), tests: Vec::new(), skipped: Vec::new() };
+/// assert!(zermelo_checks::coverage_subsumed(&empty).is_empty());
+/// ```
+#[must_use]
+pub fn coverage_subsumed(coverage: &PerTestCoverage) -> Vec<Finding> {
+    let mut sets: Vec<LibrarySet<'_>> = coverage
+        .tests
+        .iter()
+        .filter_map(|run| {
+            let regions: Vec<_> = coverage
+                .in_scope(run.passed_coverage()?, Scope::Library)
+                .collect();
+            (!regions.is_empty()).then_some(LibrarySet {
+                test: &run.id,
+                regions,
+            })
+        })
+        .collect();
+    sets.sort_by(|a, b| {
+        a.regions
+            .len()
+            .cmp(&b.regions.len())
+            .then_with(|| a.test.cmp(b.test))
+    });
+
+    let mut findings = Vec::new();
+    let mut supersets = Vec::new();
+    for (i, small) in sets.iter().enumerate() {
+        supersets.clear();
+        for (j, large) in sets
+            .iter()
+            .enumerate()
+            .skip_while(|&(_, large)| large.regions.len() < small.regions.len())
+        {
+            if i == j || !is_subset(&small.regions, &large.regions) {
+                continue;
+            }
+            let same = small.regions.len() == large.regions.len();
+            if same && small.test < large.test {
+                continue;
+            }
+            supersets.push(large);
+        }
+        if supersets.is_empty() {
+            continue;
+        }
+        let mut finding = Finding::new(
+            ID,
+            Soundness::Heuristic,
+            Subject::Test {
+                test: small.test.clone(),
+            },
+            match supersets.len() {
+                1 => "every library region that the test runs, another test also runs".to_owned(),
+                n => format!(
+                    "every library region that the test runs, each of {n} other tests also runs"
+                ),
+            },
+        )
+        .with_evidence(format!(
+            "library regions of this test: {}",
+            small.regions.len()
+        ));
+        for large in supersets.iter().take(SHOWN_SUPERSETS) {
+            finding = finding.with_evidence(format!(
+                "also run by {} ({} library regions)",
+                large.test,
+                large.regions.len()
+            ));
+        }
+        findings.push(finding.with_suggestion(
+            "Make sure that the test checks a value or a result that the other tests do not check. If not, remove it.",
+        ));
+    }
+    findings
+}
+
+/// Returns `true` if every element of `small` is in `large`. Both slices
+/// must be in ascending order.
+fn is_subset(small: &[RegionIndex], large: &[RegionIndex]) -> bool {
+    let mut large = large.iter();
+    small
+        .iter()
+        .all(|item| large.any(|candidate| candidate == item))
+}
+
+#[cfg(test)]
+mod tests {
+    use zermelo_cargo::{Scope, TestStatus};
+
+    use super::*;
+    use crate::fixture::coverage;
+
+    fn reported(findings: &[Finding]) -> Vec<&str> {
+        findings
+            .iter()
+            .map(|finding| match &finding.subject {
+                Subject::Test { test } => test.name.as_str(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn strict_subset_is_reported_and_superset_is_not() {
+        let lib = [Scope::Library; 3];
+        let data = coverage(
+            &lib,
+            &[
+                ("all", TestStatus::Passed, &[0, 1, 2]),
+                ("low", TestStatus::Passed, &[1]),
+            ],
+        );
+        assert_eq!(reported(&coverage_subsumed(&data)), ["low"]);
+    }
+
+    #[test]
+    fn equal_sets_report_only_one_test() {
+        let lib = [Scope::Library; 2];
+        let data = coverage(
+            &lib,
+            &[
+                ("a", TestStatus::Passed, &[0, 1]),
+                ("b", TestStatus::Passed, &[0, 1]),
+            ],
+        );
+        assert_eq!(reported(&coverage_subsumed(&data)), ["b"]);
+    }
+
+    #[test]
+    fn non_library_regions_and_failed_tests_are_ignored() {
+        let scopes = [Scope::Library, Scope::TestCode, Scope::Dependency];
+        let data = coverage(
+            &scopes,
+            &[
+                ("with_extra", TestStatus::Passed, &[0, 1, 2]),
+                ("plain", TestStatus::Passed, &[0]),
+                ("failed_superset", TestStatus::Failed, &[0, 1, 2]),
+            ],
+        );
+        assert_eq!(reported(&coverage_subsumed(&data)), ["with_extra"]);
+    }
+
+    #[test]
+    fn subset_check_needs_every_element() {
+        let r = |v: &[u32]| v.iter().copied().map(RegionIndex::new).collect::<Vec<_>>();
+        assert!(is_subset(&r(&[1, 3]), &r(&[0, 1, 2, 3])));
+        assert!(!is_subset(&r(&[1, 4]), &r(&[0, 1, 2, 3])));
+        assert!(is_subset(&r(&[]), &r(&[0])));
+    }
+}

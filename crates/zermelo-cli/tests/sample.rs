@@ -1,0 +1,66 @@
+//! Runs `cargo zermelo` on `fixtures/sample` in a new target directory.
+
+use std::path::Path;
+use std::process::Command;
+
+use serde_json::Value;
+
+fn subject_test(finding: &Value) -> String {
+    let test = &finding["subject"]["test"];
+    format!(
+        "{} {}",
+        test["target"].as_str().unwrap(),
+        test["name"].as_str().unwrap()
+    )
+}
+
+#[test]
+fn sample_findings_match_its_redundant_tests() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let manifest = root.join("fixtures/sample/Cargo.toml");
+    let target = std::env::temp_dir().join(format!("zermelo-sample-{}", std::process::id()));
+
+    let output = Command::new(env!("CARGO_BIN_EXE_cargo-zermelo"))
+        .args(["zermelo", "--quiet", "--format", "json", "--manifest-path"])
+        .arg(&manifest)
+        .env("CARGO_TARGET_DIR", &target)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&target);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+
+    let skipped = report["skipped"].as_array().unwrap();
+    if !skipped.is_empty() {
+        eprintln!("checks skipped, probably no LLVM tools: {skipped:?}");
+        return;
+    }
+
+    let mut found: Vec<(String, String)> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (f["check"].as_str().unwrap().to_owned(), subject_test(f)))
+        .collect();
+    found.sort();
+    let expected = [
+        ("coverage-subsumed", "sample tests::add_again"),
+        ("coverage-subsumed", "sample tests::add_works"),
+        ("coverage-subsumed", "sample tests::clamp_low"),
+        ("no-local-coverage", "integration vec_len"),
+        ("no-local-coverage", "sample tests::string_trim"),
+    ];
+    let expected: Vec<(String, String)> = expected
+        .iter()
+        .map(|(c, t)| ((*c).to_owned(), (*t).to_owned()))
+        .collect();
+    assert_eq!(found, expected);
+
+    let coverage = &report["coverage"];
+    assert_eq!(coverage["tests"], 7, "the ignored test must not run");
+    assert_eq!(coverage["local"]["covered"], coverage["local"]["total"]);
+}

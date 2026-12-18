@@ -1,0 +1,16 @@
+[package]
+name = "zermelo-core"
+description = "Fact graph, cache, checks and findings for the zermelo test-redundancy tool."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+blake3.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
