@@ -1,0 +1,17 @@
+[package]
+name = "zermelo-mir"
+description = "The data format between the zermelo MIR driver and zermelo."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+zermelo-core.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

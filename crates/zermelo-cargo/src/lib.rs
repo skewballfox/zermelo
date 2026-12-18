@@ -12,11 +12,13 @@
 //! | [`LlvmToolsProvider`] | [`LlvmTools`]: `llvm-profdata` and `llvm-cov` | no |
 //! | [`InstrumentedTestsProvider`] | [`InstrumentedTests`]: test executables and test names | no |
 //! | [`PerTestCoverageProvider`] | [`PerTestCoverage`]: the regions that each test ran | yes |
+//! | [`MirDriverProvider`] | [`MirDriver`]: the pinned toolchain and the MIR driver, installed when missing | no |
+//! | [`MirFactsProvider`] | [`MirFacts`]: the results of the MIR driver for each crate | yes |
 //!
 //! # Configuration
 //!
-//! Put a [`CargoConfig`] into the [`zermelo_core::Config`] of the run. The
-//! providers read only this value. They do not read environment variables.
+//! Put a [`CargoConfig`] into the [`zermelo_core::Config`] of the run. The MIR
+//! providers also need a [`MirConfig`]. The providers read only these values. They do not read environment variables.
 //!
 //! # Example
 //!
@@ -47,6 +49,7 @@ mod build_graph;
 mod config;
 mod coverage;
 mod llvm;
+mod mir;
 mod process;
 mod source;
 mod test_build;
@@ -62,6 +65,10 @@ pub use coverage::{
     RegionIndex, Scope, SourceFile, Span, TestCoverage, TestRun, TestStatus,
 };
 pub use llvm::{LlvmTools, LlvmToolsError, LlvmToolsProvider};
+pub use mir::{
+    DriverSource, InstallPolicy, LIBRARY_PATH_VAR, MirConfig, MirDriver, MirDriverProvider,
+    MirError, MirFacts, MirFactsProvider, MissingMirConfig,
+};
 pub use process::CommandError;
 pub use source::{SourceHash, SourceHashError, SourceHashProvider};
 pub use test_build::{

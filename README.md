@@ -1,11 +1,16 @@
 # zermelo
 
-zermelo measures the code coverage of a Rust workspace. It also finds tests that you may not need:
+zermelo measures the code coverage of a Rust workspace. It also finds tests that you may not need.
 
-- tests that run none of your own code, and only check a dependency or the standard library
-- tests that run only code that another test already runs
+| Check | Level | Finds | Soundness |
+|---|---|---|---|
+| `no-workspace-mentions` | `standard` | tests that mention nothing from your workspace, so no change to your code can change their result | **proven** |
+| `no-local-coverage` | `fast` | tests that run none of your library code | heuristic |
+| `coverage-subsumed` | `fast` | tests that run only code that another test already runs | heuristic |
 
-zermelo is at an early stage. The two checks above are **heuristics**: each finding is a lead for you to review, not proof that the test is useless.
+A **proven** finding is always correct. A **heuristic** finding is a lead for you to review. For example, a test that checks one of your constants runs no library code, but it still tests your code.
+
+zermelo is at an early stage.
 
 ## Install
 
@@ -17,6 +22,12 @@ cargo install --path crates/zermelo-cli
 ```
 
 If you installed LLVM yourself, zermelo can use your copy, as long as its major version matches rustc's. To choose the tools yourself, set `LLVM_PROFDATA` and `LLVM_COV`.
+
+For `--level standard`, zermelo also needs a pinned nightly toolchain with the `rustc-dev` component, and its own compiler driver. zermelo installs both with rustup the first time that it needs them. The toolchain download is about 1 GB, and it does not change your default toolchain. To install them before the first run, for example in a CI image, run:
+
+```sh
+cargo zermelo setup
+```
 
 ## Run it
 
@@ -51,6 +62,7 @@ cargo zermelo explain Z5ea4c13637
 |---|---|
 | `cargo zermelo` | Runs the checks and prints the report. |
 | `cargo zermelo plan` | Shows which checks will run and what they cost. Runs nothing expensive. |
+| `cargo zermelo setup` | Installs the nightly toolchain and the compiler driver now. |
 | `cargo zermelo explain <ID>` | Shows the evidence for one finding from the last run. |
 | `cargo zermelo cache path` | Prints the cache directory. |
 | `cargo zermelo cache clear` | Deletes all cached results. |
@@ -59,17 +71,18 @@ cargo zermelo explain Z5ea4c13637
 
 | Option | Default | What it does |
 |---|---|---|
-| `--level fast\|standard\|deep` | `fast` | Sets how much work to do. Today, all checks are in `fast`. |
+| `--level fast\|standard\|deep` | `fast` | Sets how much work to do. `standard` adds the proven check. `deep` has no extra checks yet. |
 | `--format text\|json` | `text` | Sets the output format. |
 | `--fail-on sound\|exact\|heuristic\|never` | `sound` | Exits with status 1 if a finding is at least this strong. |
 | `--manifest-path <PATH>` | nearest `Cargo.toml` | Sets the workspace to check. |
 | `--jobs <N>`, `-j` | number of CPUs | Sets how many tests run at the same time. |
 | `--test-timeout <SECONDS>` | `300` | Stops a test that runs longer than this. |
 | `--quiet`, `-q` | off | Hides progress messages. |
+| `--no-install` | off | Does not install the nightly toolchain or the driver. Checks that need them are skipped. `CARGO_NET_OFFLINE=true` has the same effect. |
 
 ## Use it in CI
 
-The default `--fail-on sound` fails the job only on findings that are proven. The current checks are heuristics, so they never fail the job on their own.
+The default `--fail-on sound` fails the job only on proven findings. Heuristic findings never fail the job on their own. To get proven findings, run with `--level standard`.
 
 Exit statuses:
 
@@ -77,7 +90,7 @@ Exit statuses:
 - `1`: at least one finding at or above the `--fail-on` level
 - `2`: a check failed, or zermelo could not run
 
-To make later runs fast, cache `target/zermelo/cache` between CI runs.
+To make later runs fast, cache `target/zermelo/cache` between CI runs. For `--level standard`, also cache `~/.rustup/toolchains/nightly-2026-12-16-*` and `~/.cargo/zermelo`, or run `cargo zermelo setup` in your CI image.
 
 ## How caching works
 
@@ -85,7 +98,11 @@ zermelo stores expensive results, such as per-test coverage, in `target/zermelo/
 
 ## Known limits
 
+The most important limits today:
+
 - Doc tests are not run.
 - Tests with a custom harness (`harness = false`) are skipped and listed in the report.
-- If `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` is set, zermelo uses those flags and ignores `build.rustflags` in `.cargo/config.toml`, the same way Cargo does.
-- The standard library is not instrumented, so code from it does not show in the coverage.
+- The test code and library code split uses file and module names, so it can be wrong.
+- The proven check makes no claim if a workspace crate has `#[no_mangle]`, `#[export_name]`, `#[used]` or `#[link_section]` items, or a `#[global_allocator]`.
+
+[docs/LIMITATIONS.md](docs/LIMITATIONS.md) has the full list, with the effect of each limit and possible ways to remove it.

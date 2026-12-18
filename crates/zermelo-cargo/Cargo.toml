@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 zermelo-core.workspace = true
+zermelo-mir.workspace = true
 thiserror.workspace = true
 camino.workspace = true
 cargo_metadata.workspace = true

@@ -455,6 +455,7 @@ dependencies = [
  "thiserror",
  "walkdir",
  "zermelo-core",
+ "zermelo-mir",
 ]
 
 [[package]]
@@ -463,6 +464,7 @@ version = "0.1.0"
 dependencies = [
  "zermelo-cargo",
  "zermelo-core",
+ "zermelo-mir",
 ]
 
 [[package]]
@@ -473,6 +475,15 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "zermelo-mir"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "zermelo-core",
 ]
 
 [[package]]

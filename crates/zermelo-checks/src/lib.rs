@@ -10,6 +10,7 @@
 //! |---|---|---|---|
 //! | [`NoLocalCoverage`] | fast | heuristic | tests that run no library code of the workspace |
 //! | [`CoverageSubsumed`] | fast | heuristic | tests whose library coverage another test also has |
+//! | [`NoWorkspaceMentions`] | standard | sound | tests that no change to workspace code can affect |
 //!
 //! # Example
 //!
@@ -28,9 +29,11 @@
 
 mod coverage_subsumed;
 mod no_local_coverage;
+mod no_workspace_mentions;
 
 pub use coverage_subsumed::{CoverageSubsumed, coverage_subsumed};
 pub use no_local_coverage::{NoLocalCoverage, no_local_coverage};
+pub use no_workspace_mentions::{NoWorkspaceMentions, no_workspace_mentions};
 use zermelo_cargo::PerTestCoverageProvider;
 use zermelo_core::{Check, Cx, Level, Outcome, Report, run_checks};
 
@@ -42,7 +45,11 @@ use zermelo_core::{Check, Cx, Level, Outcome, Report, run_checks};
 /// ```
 #[must_use]
 pub fn all() -> Vec<Box<dyn Check>> {
-    vec![Box::new(NoLocalCoverage), Box::new(CoverageSubsumed)]
+    vec![
+        Box::new(NoLocalCoverage),
+        Box::new(CoverageSubsumed),
+        Box::new(NoWorkspaceMentions),
+    ]
 }
 
 /// Runs all checks at `level` and adds the coverage summary to the report.

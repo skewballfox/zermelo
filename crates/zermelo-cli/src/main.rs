@@ -10,8 +10,11 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use camino::{Utf8Path, Utf8PathBuf};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use zermelo_cargo::{CargoConfig, LlvmOverrides};
-use zermelo_core::{CacheStore, Config, Cx, Facts, FindingId, FsCache, Level, Soundness};
+use zermelo_cargo::{
+    CargoConfig, DriverSource, InstallPolicy, LIBRARY_PATH_VAR, LlvmOverrides, MirConfig,
+    MirDriverProvider,
+};
+use zermelo_core::{CacheStore, Config, Cx, Facts, FindingId, FsCache, Level, Outcome, Soundness};
 use zermelo_report::Format;
 
 #[derive(Parser)]
@@ -39,6 +42,9 @@ enum Command {
     /// Show which checks a run does and what they cost, without a run.
     Plan(LevelArgs),
     /// Show the evidence for one finding of the last run.
+    /// Install the nightly toolchain and the MIR driver now. Runs at
+    /// `--level standard` and `deep` do this when needed.
+    Setup,
     Explain {
         /// The finding ID, for example Z3f09a1c2b4.
         id: String,
@@ -93,6 +99,10 @@ struct CommonArgs {
     /// Do not show progress messages.
     #[arg(long, short, global = true)]
     quiet: bool,
+    /// Do not install the nightly toolchain or the MIR driver. Checks that
+    /// need them are skipped. `CARGO_NET_OFFLINE=true` has the same effect.
+    #[arg(long, global = true)]
+    no_install: bool,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -170,7 +180,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
 
     match command {
         Command::Run(args) => {
-            let mut cx = context(cargo_config, &paths, cli.common.quiet);
+            let mut cx = context(cargo_config, &cli.common, &paths);
             let report = zermelo_checks::analyze(&mut cx, args.level.level.into());
             zermelo_report::save_report(paths.last_report.as_std_path(), &report)?;
             zermelo_report::write_report(&mut stdout, &report, args.level.format.into())?;
@@ -185,12 +195,32 @@ fn run(cli: Cli) -> Result<ExitCode> {
             })
         }
         Command::Plan(args) => {
-            let mut cx = context(cargo_config, &paths, cli.common.quiet);
+            let mut cx = context(cargo_config, &cli.common, &paths);
             let checks = zermelo_checks::all();
             let checks: Vec<_> = checks.iter().map(AsRef::as_ref).collect();
             let plan = zermelo_core::plan(&mut cx, &checks, args.level.into());
             zermelo_report::write_plan(&mut stdout, &plan, args.format.into())?;
             Ok(ExitCode::SUCCESS)
+        }
+        Command::Setup => {
+            let mut cx = context(cargo_config, &cli.common, &paths);
+            match cx.get::<MirDriverProvider>(&())? {
+                Outcome::Known(driver) => {
+                    writeln!(
+                        stdout,
+                        "Ready: {} ({})",
+                        driver.executable, driver.toolchain
+                    )?;
+                    Ok(ExitCode::SUCCESS)
+                }
+                Outcome::Unknown(why) => {
+                    eprintln!("error: {}", why.reason);
+                    if let Some(hint) = why.hint {
+                        eprintln!("  {hint}");
+                    }
+                    Ok(ExitCode::from(2))
+                }
+            }
         }
         Command::Explain { id, format } => {
             let id: FindingId = id.parse()?;
@@ -218,14 +248,38 @@ fn run(cli: Cli) -> Result<ExitCode> {
     }
 }
 
-fn context(cargo_config: CargoConfig, paths: &Paths, quiet: bool) -> Cx {
+fn context(cargo_config: CargoConfig, args: &CommonArgs, paths: &Paths) -> Cx {
     let mut facts = Facts::new(Box::new(FsCache::new(paths.cache.as_std_path())));
-    if !quiet {
+    if !args.quiet {
         facts = facts.with_progress(|message| eprintln!("zermelo: {message}"));
     }
     let mut config = Config::default();
     config.insert(cargo_config);
+    config.insert(mir_config(args));
     Cx::new(facts, config)
+}
+
+fn mir_config(args: &CommonArgs) -> MirConfig {
+    let source_dir = Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join("../zermelo-driver");
+    let driver = if source_dir.join("Cargo.toml").is_file() {
+        DriverSource::Path(source_dir)
+    } else {
+        DriverSource::Registry {
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+        }
+    };
+    let cargo_home = env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::home_dir().map(|home| home.join(".cargo")))
+        .and_then(|path| Utf8PathBuf::from_path_buf(path).ok())
+        .unwrap_or_else(|| Utf8PathBuf::from(".cargo"));
+    let mut config = MirConfig::new(driver, cargo_home.join("zermelo"));
+    config.library_path = env::var_os(LIBRARY_PATH_VAR);
+    let offline = env::var("CARGO_NET_OFFLINE").is_ok_and(|value| value == "true");
+    if args.no_install || offline {
+        config.install = InstallPolicy::Forbidden;
+    }
+    config
 }
 
 fn cargo_config(args: &CommonArgs) -> Result<CargoConfig> {

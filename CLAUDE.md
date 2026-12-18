@@ -10,9 +10,13 @@ zermelo measures code coverage for Rust workspaces. It also finds redundant test
 | `zermelo-cargo` | library | Cargo and LLVM adapters: build graph, instrumented tests, per-test coverage |
 | `zermelo-checks` | library | The checks |
 | `zermelo-report` | library | Terminal and JSON output |
+| `zermelo-mir` | library | The data format between the MIR driver and zermelo |
 | `cargo-zermelo` (`crates/zermelo-cli`) | binary | The `cargo zermelo` command |
+| `zermelo-driver` | binary, **not** a workspace member | The rustc driver for the MIR analysis. Pinned nightly in its `rust-toolchain.toml`. |
 
-`fixtures/` contains sample projects for end-to-end runs. They are not workspace members.
+`fixtures/` contains sample projects for end-to-end runs. They are not workspace members. In `fixtures/mentions`, each test name starts with the verdict that the MIR driver must give: `none_`, `mentions_` or `unknown_`.
+
+`docs/LIMITATIONS.md` lists what zermelo cannot do yet. When you add a limitation or find one, add an entry there: the limit, its effect, and possible paths to remove it. Do not list caching as a path; it is already part of the design. When you remove a limitation, delete its entry.
 
 ## Before you finish a change
 
@@ -25,6 +29,18 @@ cargo test --workspace
 ```
 
 Lint levels are set in `[workspace.lints]` in the root `Cargo.toml`.
+
+If you changed `crates/zermelo-driver`, also run these commands in that directory. Its `rust-toolchain.toml` selects the pinned nightly.
+
+```sh
+cargo fmt
+cargo clippy -- -D warnings
+cargo build
+```
+
+The end-to-end tests in `crates/zermelo-cli/tests/mir.rs` build and run the driver if the pinned nightly is installed.
+
+To move the pin to a new nightly, change `crates/zermelo-driver/rust-toolchain.toml` and `zermelo_mir::TOOLCHAIN` together. A test checks that they agree. The `rustc-dev` component ships the compiler source in `<sysroot>/lib/rustlib/rustc-src`. Read it to find the current `rustc_*` APIs.
 
 ## Documentation
 

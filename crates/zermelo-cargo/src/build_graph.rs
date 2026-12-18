@@ -4,7 +4,9 @@ use camino::{Utf8Path, Utf8PathBuf};
 use cargo_metadata::semver::Version;
 use cargo_metadata::{MetadataCommand, Package};
 use serde::{Deserialize, Serialize};
-use zermelo_core::{Config, Cost, Fact, Facts, Fingerprint, Outcome, PackageName, Provider};
+use zermelo_core::{
+    Config, Cost, Fact, Facts, Fingerprint, Outcome, PackageName, Provider, TargetName,
+};
 
 use crate::{CargoConfig, MissingConfig};
 
@@ -125,6 +127,8 @@ pub struct PackageInfo {
     pub membership: Membership,
     /// Where the package comes from.
     pub source: PackageSource,
+    /// The names of the Cargo targets of the package.
+    pub targets: Vec<TargetName>,
 }
 
 /// The package that owns a source file.
@@ -174,6 +178,7 @@ impl FileOwner {
 ///     manifest_dir: dir.into(),
 ///     membership,
 ///     source: PackageSource::Path,
+///     targets: Vec::new(),
 /// };
 /// let graph = BuildGraph {
 ///     workspace_root: "/work".into(),
@@ -337,6 +342,11 @@ fn package_info(package: &Package, member: bool) -> PackageInfo {
             Membership::Dependency
         },
         source: PackageSource::parse(package.source.as_ref().map(|source| source.repr.as_str())),
+        targets: package
+            .targets
+            .iter()
+            .map(|target| TargetName::new(target.name.clone()))
+            .collect(),
     }
 }
 

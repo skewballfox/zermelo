@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["fixtures"]
+exclude = ["fixtures", "crates/zermelo-driver"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,6 +14,7 @@ zermelo-core = { path = "crates/zermelo-core" }
 zermelo-cargo = { path = "crates/zermelo-cargo" }
 zermelo-checks = { path = "crates/zermelo-checks" }
 zermelo-report = { path = "crates/zermelo-report" }
+zermelo-mir = { path = "crates/zermelo-mir" }
 anyhow = "1"
 thiserror = "2"
 blake3 = "1"

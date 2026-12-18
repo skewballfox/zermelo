@@ -1,0 +1,27 @@
+[package]
+name = "zermelo-driver"
+description = "The rustc driver that zermelo uses to read compiler data. It needs a pinned nightly toolchain."
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[[bin]]
+name = "zermelo-driver"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+zermelo-core = { path = "../zermelo-core" }
+zermelo-mir = { path = "../zermelo-mir" }
+
+[package.metadata.rust-analyzer]
+rustc_private = true
+
+[workspace]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }

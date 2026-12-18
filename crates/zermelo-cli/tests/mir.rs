@@ -1,0 +1,120 @@
+//! Runs `cargo zermelo --level standard` on the MIR fixtures.
+//!
+//! The tests need the pinned nightly toolchain. If it is not installed, they
+//! print a message and pass, so that `cargo test` never downloads it.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde_json::Value;
+
+fn toolchain_installed() -> bool {
+    Command::new("rustup")
+        .args(["run", zermelo_mir_toolchain(), "rustc", "--version"])
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+/// The pinned toolchain, read from the driver's `rust-toolchain.toml`.
+fn zermelo_mir_toolchain() -> &'static str {
+    let path = root().join("crates/zermelo-driver/rust-toolchain.toml");
+    let file = std::fs::read_to_string(path).unwrap();
+    let channel = file
+        .lines()
+        .find_map(|line| line.strip_prefix("channel = "))
+        .unwrap();
+    Box::leak(channel.trim_matches('"').to_owned().into_boxed_str())
+}
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn run_standard(fixture: &str) -> Value {
+    let manifest = root().join("fixtures").join(fixture).join("Cargo.toml");
+    let target = std::env::temp_dir().join(format!("zermelo-mir-{fixture}-{}", std::process::id()));
+    let output = Command::new(env!("CARGO_BIN_EXE_cargo-zermelo"))
+        .args([
+            "zermelo",
+            "--quiet",
+            "--level",
+            "standard",
+            "--fail-on",
+            "never",
+            "--format",
+            "json",
+            "--manifest-path",
+        ])
+        .arg(&manifest)
+        .env("CARGO_TARGET_DIR", &target)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&target);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn sound_tests(report: &Value) -> Vec<String> {
+    let mut names: Vec<String> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["check"] == "no-workspace-mentions")
+        .map(|finding| {
+            finding["subject"]["test"]["name"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn only_tests_without_workspace_mentions_are_proven() {
+    if !toolchain_installed() {
+        eprintln!("skipped: {} is not installed", zermelo_mir_toolchain());
+        return;
+    }
+    let report = run_standard("mentions");
+    assert_eq!(
+        report["skipped"],
+        Value::Array(Vec::new()),
+        "the MIR check must run"
+    );
+    assert_eq!(
+        sound_tests(&report),
+        [
+            "tests::none_array_length",
+            "tests::none_closure",
+            "tests::none_should_panic",
+            "tests::none_std_only"
+        ]
+    );
+}
+
+#[test]
+fn a_hazard_blocks_every_proof() {
+    if !toolchain_installed() {
+        eprintln!("skipped: {} is not installed", zermelo_mir_toolchain());
+        return;
+    }
+    let report = run_standard("hazard");
+    assert_eq!(sound_tests(&report), Vec::<String>::new());
+    let skipped = report["skipped"].as_array().unwrap();
+    let mir = skipped
+        .iter()
+        .find(|skip| skip["check"] == "no-workspace-mentions")
+        .unwrap();
+    assert!(
+        mir["unknown"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("zermelo_fixture_hook")
+    );
+}

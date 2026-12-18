@@ -1,0 +1,187 @@
+# Current limitations
+
+This file lists what zermelo cannot do yet, what each limit affects, and possible ways to remove it. Caching is already part of the design, so it is not listed as a fix.
+
+Each entry has:
+
+- **Limit**: what zermelo does today
+- **Effect**: what goes wrong for the user
+- **Possible paths**: ways to address it, most promising first
+
+## Coverage
+
+### Test code and library code are told apart by a heuristic
+
+- **Limit:** A region counts as test code if its file is in `tests/`, `benches/` or `examples/`, or if its function path has a `tests` or `test` module.
+- **Effect:** A helper in a module with another name (for example `mod checks`, under `#[cfg(test)]`) counts as library code. A library module named `test` counts as test code. Coverage percentages and both current checks can be wrong.
+- **Possible paths:**
+  1. Use the MIR driver to read the `cfg` trace attributes that rustc keeps after expansion, and mark items under `cfg(test)` exactly.
+  2. Compile each crate with and without `--cfg test`, and treat items that exist only in the test build as test code.
+  3. Treat only the test functions, and the code that only they can reach, as test code (call-graph reachability).
+
+### Doc tests are not run
+
+- **Limit:** zermelo runs unit tests and integration tests only.
+- **Effect:** Coverage from doc tests is missing, so library coverage can look lower than it is. Redundancy between doc tests and other tests is not found.
+- **Possible paths:**
+  1. Use the pinned nightly that the MIR driver already needs (`--level standard`). Run `cargo test --doc` with `-Z unstable-options --persist-doctests` and `-C instrument-coverage` in `RUSTDOCFLAGS`, then run each kept doc test binary on its own.
+  2. Track the stabilization of persisted doc tests, and move to stable when it lands.
+
+### Targets with a custom test harness are skipped
+
+- **Limit:** zermelo lists tests with `--list --format terse`. A `harness = false` target that does not support this is skipped.
+- **Effect:** Those tests add no coverage and get no findings.
+- **Possible paths:**
+  1. Run the whole target as one test, and report coverage for each target instead of each test.
+  2. Support the list format of common harness crates, such as `libtest-mimic`, which follows libtest's options.
+
+### Each test reads the coverage map of the whole binary
+
+- **Limit:** For each test, `llvm-cov export` reads the coverage mapping of the entire test binary, dependencies included.
+- **Effect:** The time per test grows with the size of the dependency tree, so large workspaces are slow.
+- **Possible paths:**
+  1. Read the coverage mapping (`__llvm_covmap` and `__llvm_covfun`) one time for each binary. For each test, read only the counter values from its profile, and join them with the mapping.
+  2. When no selected check needs dependency coverage, pass `-ignore-filename-regex` for dependency paths.
+  3. Group tests that share a binary, and run one `llvm-cov export` with many profiles if a future LLVM version supports per-profile output.
+
+### Only default features are built
+
+- **Limit:** The instrumented build uses each package's default features.
+- **Effect:** Code behind features that are off by default has no coverage. A test can look redundant when another feature set would make it run different code.
+- **Possible paths:**
+  1. Add a feature selection to `CargoConfig` (default, all, or a list).
+  2. Run a feature matrix, like `cargo hack`, and merge the per-test coverage across the matrix.
+
+### `build.rustflags` in `.cargo/config.toml` is ignored when `RUSTFLAGS` is set
+
+- **Limit:** zermelo passes its flags in `CARGO_ENCODED_RUSTFLAGS`. Like Cargo, this replaces `build.rustflags` from the config files.
+- **Effect:** Flags in the config file are lost, so the instrumented build can differ from the normal build.
+- **Possible paths:**
+  1. Read the effective flags with `cargo config get build.rustflags` (unstable) or by parsing the config files in Cargo's order, then add zermelo's flags to them.
+  2. Use `--config 'build.rustflags=[...]'` on the cargo command line, which merges with the config files.
+
+### The standard library is not instrumented
+
+- **Limit:** The precompiled standard library has no coverage counters.
+- **Effect:** The report cannot show which parts of std a test runs.
+- **Possible paths:**
+  1. Build std with `-Zbuild-std` and `-C instrument-coverage`, using the pinned nightly.
+
+### Each test runs one time
+
+- **Limit:** zermelo records the result of one run of each test.
+- **Effect:** A flaky test can be marked as failed (so it is ignored), or as passed with coverage from an unusual path.
+- **Possible paths:**
+  1. Run failed tests again. Mark a test as flaky when its runs disagree, and treat its data as unknown.
+  2. Compare the coverage of repeated runs. Different coverage also means the test is not deterministic.
+
+### Tests run in parallel processes
+
+- **Limit:** zermelo runs up to `--jobs` test processes at the same time.
+- **Effect:** Tests that share an outside resource (a port, a file, a database) can fail together. `cargo test` has a similar risk with threads.
+- **Possible paths:**
+  1. Use `--jobs 1` as a workaround today.
+  2. Support test groups with limits, like the test groups in nextest's configuration.
+
+### Only part of Cargo's test environment is set
+
+- **Limit:** Each test gets `CARGO_MANIFEST_DIR` and `CARGO_PKG_NAME`, and runs in its package directory.
+- **Effect:** A test that reads other `CARGO_PKG_*` variables, or needs a library path from a build script, can fail under zermelo but pass under `cargo test`.
+- **Possible paths:**
+  1. Set all `CARGO_PKG_*` variables from the build graph.
+  2. Read `cargo:rustc-link-search` from the build-script messages of the build, and add those directories to the library search path.
+
+## Checks
+
+### `no-local-coverage` is a heuristic
+
+- **Limit:** It reports a test that runs no library regions.
+- **Effect:** It can report a test that checks a constant, a type layout, or code from a macro, because these have no coverage regions.
+- **Possible paths:**
+  1. Use the sound `no-workspace-mentions` check at `--level standard`. It covers these cases.
+
+### `coverage-subsumed` is a heuristic
+
+- **Limit:** It compares the sets of library regions that tests run.
+- **Effect:** Two tests can run the same code with different values, or check different results. Both are useful, but one is reported.
+- **Possible paths:**
+  1. Compare the mutants that each test kills, instead of the regions that it runs.
+  2. Use checked coverage: compare only the regions that flow into each test's assertions (dynamic slicing from the assertions).
+
+## MIR driver
+
+### The driver needs a pinned nightly toolchain
+
+- **Limit:** The driver links `rustc_driver` from one dated nightly. Every workspace crate is compiled again by that nightly, in `target/zermelo/mir`.
+- **Effect:** It needs a second toolchain (about 0.5–1 GB) and a second `cargo check` of the project. If the project uses a feature that is newer than the pinned nightly, the build fails, and the check is skipped.
+- **Possible paths:**
+  1. Keep the pin at or after the current stable, and move it with each stable release. A test in `zermelo-mir` makes sure that the pin in `rust-toolchain.toml` and the `TOOLCHAIN` constant agree.
+  2. Move the analysis to `rustc_public`, so that a pin change needs fewer code changes. This does not remove the need for a matching toolchain.
+  3. Bundle the toolchain's `librustc_driver` with the driver, as Kani does, so that rustup is not needed.
+
+### Setup builds the driver from source
+
+- **Limit:** The first run at `--level standard` builds the driver with the pinned toolchain. A release build of zermelo installs the driver crate from crates.io.
+- **Effect:** The first run takes one or two minutes more, and it needs a network connection for the crate downloads.
+- **Possible paths:**
+  1. Publish prebuilt driver binaries for each supported platform from CI. Put their SHA-256 checksums into the `cargo-zermelo` binary at build time, and refuse a download that does not match. Then a prebuilt driver is as trustworthy as zermelo itself. Keep the source build as a fallback for other platforms.
+
+### Setup needs rustup
+
+- **Limit:** zermelo installs and finds the pinned toolchain with `rustup run`.
+- **Effect:** Without rustup (for example with nix or a distribution's rustc), the check is skipped.
+- **Possible paths:**
+  1. Let the user give the sysroot of a matching toolchain with `rustc-dev`.
+  2. Publish a nix expression and container images that contain the toolchain and the driver.
+
+### `--no-install` can use an old driver
+
+- **Limit:** With `--no-install` (or `CARGO_NET_OFFLINE=true`), zermelo uses the driver binary that exists, without a rebuild.
+- **Effect:** In a zermelo development checkout, the driver can be older than its source. zermelo checks only that the driver and the toolchain agree.
+- **Possible paths:**
+  1. Store a fingerprint of the driver source next to the binary, and skip the check when they differ.
+
+### Build scripts that detect nightly can change the code
+
+- **Limit:** zermelo runs the analysis build with `RUSTC_BOOTSTRAP=-1`, so feature probes (as in `autocfg`) fail as on stable. But crates that read the version text, such as `rustversion` and `version_check`, still see `nightly`.
+- **Effect:** A workspace crate that enables code for nightly only can look different to the driver than to the stable compiler. A finding about a test that uses such code could be wrong.
+- **Possible paths:**
+  1. Find these crates among the build dependencies of workspace members, and lower the soundness of the check for those members.
+  2. Give build scripts a `RUSTC` wrapper that reports the matching stable version for `-vV`.
+
+### Code that runs before `main`, or replaces a global hook, blocks the check
+
+- **Limit:** Workspace code can run without a call from the test: `#[global_allocator]`, `#[no_mangle]` or `#[export_name]` functions, `#[used]` or `#[link_section]` statics, and crates such as `ctor`, `inventory` and `linkme` (which make such items).
+- **Effect:** If any workspace crate has one of these items, the check makes no claim about any test.
+- **Possible paths:**
+  1. Limit the effect to the test binaries that link the crate with the item.
+  2. Model common cases one at a time. For example, an allocator changes only how memory is allocated, which a test that checks values usually does not observe.
+
+### Helper functions in test modules count as workspace code
+
+- **Limit:** Only the test function, and the closures and constants in its body, count as test code. Any other function of the crate, a function nested in the test included, counts as workspace code.
+- **Effect:** A test that calls a test helper is never reported. This is safe (no false positive), but the check misses real cases.
+- **Possible paths:**
+  1. Read the bodies of helpers that are under `#[cfg(test)]` with the same analysis, and treat them as test code. To find them, read the `cfg` trace attributes that rustc keeps after expansion, or compare the items of the build with and without `--cfg test`.
+
+### Test discovery depends on the libtest harness
+
+- **Limit:** The driver finds tests through the `test::TestDescAndFn` items that libtest makes for each `#[test]` function.
+- **Effect:** Tests of a custom test framework (`harness = false`, or `#![test_runner]`) are not found. A change to the harness code in a later nightly can hide all tests until the driver is updated. In that case the check reports nothing, which is safe.
+- **Possible paths:**
+  1. Also read the `rustc_test_marker` attribute, so that a change to one mechanism does not hide the tests.
+  2. Add support for the conventions of common harness crates, such as `libtest-mimic`.
+
+### The check works on whole tests, not on single assertions
+
+- **Limit:** A test is reported only if no part of it mentions workspace code.
+- **Effect:** A test that calls library code but also has an assertion about std only is not reported.
+- **Possible paths:**
+  1. Compute a backward slice from each assertion on MIR (as flowistry does), and report assertions whose slice mentions no workspace code.
+
+### `include!` and its siblings make the result unknown
+
+- **Limit:** If a test uses `include!`, `include_str!` or `include_bytes!`, the driver does not decide.
+- **Effect:** The test is never reported, even when the included file is not workspace code.
+- **Possible paths:**
+  1. Resolve the included path, and decide by whether the file is in a workspace member and is not a test fixture.
