@@ -30,19 +30,27 @@
 //!         verdict: Verdict::NoWorkspaceMentions,
 //!         vacuity: Vacuity::NotProven,
 //!         body: BodyHash::new("5d41402abc4b2a76"),
+//!         pointer_assertions: Vec::new(),
 //!     }],
 //! };
 //! assert!(facts.tests[0].verdict.is_no_workspace_mentions());
 //! ```
+
+mod identity;
 
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use zermelo_core::{PackageName, TestName};
 
+pub use identity::{
+    ExpectedIdentity, OriginSite, Origins, PointerAssertion, PointerKind, Runs, SiteKind, TypeName,
+    UnknownOrigins,
+};
+
 /// The version of the format. Increase it when you change a type in this
 /// crate.
-pub const SCHEMA: u32 = 3;
+pub const SCHEMA: u32 = 4;
 
 /// The nightly toolchain that the driver is built with. It must agree with
 /// `crates/zermelo-driver/rust-toolchain.toml`.
@@ -301,6 +309,8 @@ pub struct TestFacts {
     pub vacuity: Vacuity,
     /// The hash of the test body.
     pub body: BodyHash,
+    /// The pointer comparisons in the test, in the order of the source.
+    pub pointer_assertions: Vec<PointerAssertion>,
 }
 
 /// The facts of one compiled crate.

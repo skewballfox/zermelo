@@ -11,8 +11,9 @@ use zermelo_core::{PackageName, TestName};
 use zermelo_mir::{CrateFacts, CrateName, TestFacts, Verdict};
 
 use crate::harness::HarnessAttrs;
+use crate::origins::OriginFinder;
 use crate::workspace::Workspace;
-use crate::{body_hash, hazards, location, mentions, vacuity};
+use crate::{body_hash, hazards, location, mentions, pointer_assertions, vacuity};
 
 /// Collects the facts of the local crate. Returns `None` for build scripts.
 pub fn collect(tcx: TyCtxt<'_>, workspace: Option<&Workspace>) -> Option<CrateFacts> {
@@ -52,6 +53,7 @@ pub fn write(out_dir: &Path, tcx: TyCtxt<'_>, facts: &CrateFacts) -> io::Result<
 }
 
 fn tests(tcx: TyCtxt<'_>, workspace: Option<&Workspace>) -> Vec<TestFacts> {
+    let mut origins = OriginFinder::new(tcx);
     let mut tests: Vec<TestFacts> = tcx
         .hir_free_items()
         .filter_map(|item| {
@@ -77,6 +79,7 @@ fn tests(tcx: TyCtxt<'_>, workspace: Option<&Workspace>) -> Vec<TestFacts> {
                 verdict,
                 vacuity: vacuity::analyze(tcx, test_fn, &attrs),
                 body: body_hash::of_test(tcx, test_fn, &attrs),
+                pointer_assertions: pointer_assertions::of_test(tcx, test_fn, &mut origins),
             }
         })
         .collect();

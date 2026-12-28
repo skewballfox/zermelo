@@ -180,6 +180,7 @@ pub(crate) mod fixture {
             },
             vacuity: Vacuity::NotProven,
             body: BodyHash::new(name),
+            pointer_assertions: Vec::new(),
         }
     }
 

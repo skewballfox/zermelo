@@ -31,8 +31,26 @@ fn root() -> PathBuf {
 }
 
 fn run_standard(fixture: &str) -> Value {
+    run_standard_in(&TargetDir::new(fixture), fixture)
+}
+
+/// A new target directory. The value removes the directory at the end.
+struct TargetDir(PathBuf);
+
+impl TargetDir {
+    fn new(name: &str) -> Self {
+        Self(std::env::temp_dir().join(format!("zermelo-mir-{name}-{}", std::process::id())))
+    }
+}
+
+impl Drop for TargetDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn run_standard_in(target: &TargetDir, fixture: &str) -> Value {
     let manifest = root().join("fixtures").join(fixture).join("Cargo.toml");
-    let target = std::env::temp_dir().join(format!("zermelo-mir-{fixture}-{}", std::process::id()));
     let output = Command::new(env!("CARGO_BIN_EXE_cargo-zermelo"))
         .args([
             "zermelo",
@@ -46,10 +64,9 @@ fn run_standard(fixture: &str) -> Value {
             "--manifest-path",
         ])
         .arg(&manifest)
-        .env("CARGO_TARGET_DIR", &target)
+        .env("CARGO_TARGET_DIR", &target.0)
         .output()
         .unwrap();
-    let _ = std::fs::remove_dir_all(&target);
     assert!(
         output.status.success(),
         "{}",
@@ -186,4 +203,87 @@ fn a_dependency_that_probes_for_nightly_does_not_break_the_analysis() {
         profiles, 0,
         "the profile of the build script must not be in the source tree"
     );
+}
+
+/// The start of the test name that agrees with the facts of an `Arc`, `Rc` or
+/// reference comparison. See `zermelo_mir::PointerAssertion` for the rule.
+fn expected_prefix(assertion: &Value) -> &'static str {
+    let origins = &assertion["origins"];
+    if origins["kind"] == "unknown" {
+        return "unknown_";
+    }
+    let counted: &[&str] = match assertion["pointer"].as_str().unwrap() {
+        "reference" => &["construct", "clone-value", "constant"],
+        _ => &["allocate", "constant"],
+    };
+    let sites: Vec<&Value> = origins["sites"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|site| counted.contains(&site["kind"].as_str().unwrap()))
+        .collect();
+    match sites.as_slice() {
+        [] => "none_",
+        [site] if site["runs"] == "at-most-once" => "one_",
+        _ => "more_",
+    }
+}
+
+#[test]
+fn pointer_assertions_have_all_places_that_make_an_object() {
+    if !toolchain_installed() {
+        eprintln!("skipped: {} is not installed", zermelo_mir_toolchain());
+        return;
+    }
+    let target = TargetDir::new("identity");
+    run_standard_in(&target, "identity");
+    let assertions: Vec<(String, Value)> =
+        std::fs::read_dir(target.0.join("zermelo").join("mir-facts"))
+            .unwrap()
+            .map(|entry| std::fs::read(entry.unwrap().path()).unwrap())
+            .flat_map(|bytes| {
+                let mut facts: Value = serde_json::from_slice(&bytes).unwrap();
+                let Value::Array(tests) = facts["tests"].take() else {
+                    panic!("the facts have no list of tests");
+                };
+                tests
+            })
+            .map(|test| {
+                let name = test["name"].as_str().unwrap();
+                let [assertion] = test["pointer_assertions"].as_array().unwrap().as_slice() else {
+                    panic!("{name} must have one pointer comparison");
+                };
+                let name = name.trim_start_matches("tests::").to_owned();
+                (name, assertion.clone())
+            })
+            .collect();
+    assert_eq!(assertions.len(), 14);
+
+    for (name, assertion) in &assertions {
+        let prefix = expected_prefix(assertion);
+        assert!(
+            name.starts_with(prefix),
+            "{name} is {prefix}: {assertion:#}"
+        );
+    }
+    let find = |name: &str| {
+        let (_, assertion) = assertions.iter().find(|(test, _)| test == name).unwrap();
+        assertion
+    };
+    for (name, expected) in [
+        ("one_shared_entry", "same"),
+        ("more_cloned_pointee", "different"),
+        ("more_on_two_paths", "not-asserted"),
+    ] {
+        assert_eq!(find(name)["expected"], expected, "{name}");
+    }
+    for (name, reason) in [
+        ("unknown_dyn", "dynamic-call"),
+        ("unknown_function_pointer", "function-pointer"),
+        ("unknown_caught_panic", "caught-panic"),
+        ("unknown_copy", "copy-pointee"),
+        ("unknown_unsized", "unsized-pointee"),
+    ] {
+        assert_eq!(find(name)["origins"]["reason"]["kind"], reason, "{name}");
+    }
 }

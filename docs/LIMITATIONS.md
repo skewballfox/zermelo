@@ -289,6 +289,40 @@ Each entry has:
 - **Possible paths:**
   1. Read the `cfg` trace attributes that rustc keeps after expansion, and reject only bodies from which `cfg` removed code.
 
+### Pointer comparisons are only facts
+
+- **Limit:** For each `std::ptr::eq`, `Arc::ptr_eq` and `Rc::ptr_eq` in a test, the driver records the places that can make an object of the compared type. No check uses these facts yet.
+- **Effect:** The report does not show a test whose pointer comparison is always true.
+- **Possible paths:**
+  1. Add a check with the rule in the documentation of `zermelo_mir::PointerAssertion`.
+
+### Pointer facts are unknown if a test calls code that the driver cannot read
+
+- **Limit:** The facts are `unknown` if the test can reach one of these:
+  - a method of a `dyn Trait` value, or a function pointer. The standard library uses them too, for example in `HashMap::insert`.
+  - a function of a dependency. `cargo check` does not keep the bodies of these functions. The driver can read all workspace crates, but only a part of the standard library. For example, it cannot read `thread::spawn`.
+  - `async` code, inline assembly, or code that catches a panic
+  - a static that can hold an object of the type
+- **Effect:** A check on these facts cannot make a claim about such a test.
+- **Possible paths:**
+  1. Compile dependencies with the driver also, and keep the function bodies in their metadata.
+  2. For a `dyn Trait` call, follow all types that the test converts to this trait.
+
+### Pointer facts stop after 5000 functions
+
+- **Limit:** The driver reads at most 5000 functions for each pointer comparison. An instance of a generic function counts as one function.
+- **Effect:** The facts of a test that reaches more functions are `unknown`.
+- **Possible paths:**
+  1. Combine the facts of each function with those of the functions that it calls, and use the result for all tests.
+
+### Pointer facts do not compare the conditions of paths
+
+- **Limit:** A place counts as repeated if two calls lead to it, also if only one of them can run, for example in the two branches of an `if`. A constant counts as a place if its type can hold the compared type, also if the constant is empty. The driver does not see an object that `unsafe` code makes one field at a time, or from raw bytes.
+- **Effect:** Some places are `maybe-repeated` although they run one time. With such `unsafe` code, a place can be missing from the list.
+- **Possible paths:**
+  1. Keep the paths separate when the branches of one function exclude each other.
+  2. Return `unknown` for writes through raw pointers in workspace code.
+
 ### Editor support for the driver is heavy
 
 - **Limit:** The driver is outside the workspace, and it links the `rustc_*` crates through `rustc_private`. rust-analyzer does not load it by default. To resolve the `rustc_*` items, rust-analyzer needs `"rust-analyzer.rustc.source": "discover"`, which indexes the whole compiler source.

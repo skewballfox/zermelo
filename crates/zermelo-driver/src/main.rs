@@ -23,11 +23,15 @@ extern crate rustc_middle;
 extern crate rustc_span;
 
 mod body_hash;
+mod call_graph;
 mod facts;
+mod function_facts;
 mod harness;
 mod hazards;
 mod location;
 mod mentions;
+mod origins;
+mod pointer_assertions;
 mod routes;
 mod stable_rustc;
 mod vacuity;
@@ -54,6 +58,9 @@ impl rustc_driver::Callbacks for Analyzer {
     fn config(&mut self, config: &mut Config) {
         if self.out_dir.is_some() {
             config.opts.unstable_features = UnstableFeatures::Disallow;
+            // `cargo check` keeps no function bodies in the metadata. The
+            // tests of other workspace crates need them for `origins`.
+            config.opts.unstable_opts.always_encode_mir = true;
         }
     }
 

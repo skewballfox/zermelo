@@ -316,7 +316,7 @@ fn is_literal_true(expr: &hir::Expr<'_>) -> bool {
 
 /// Returns `condition` from the expansion of `assert!(condition)`, which is
 /// `if !condition { panic }`.
-fn asserted_condition<'tcx>(expr: &hir::Expr<'tcx>) -> Option<&'tcx hir::Expr<'tcx>> {
+pub fn asserted_condition<'tcx>(expr: &hir::Expr<'tcx>) -> Option<&'tcx hir::Expr<'tcx>> {
     let ExprKind::If(negated, _, None) = expr.kind else {
         return None;
     };
