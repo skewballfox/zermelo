@@ -137,6 +137,10 @@ impl Provider for InstrumentedTestsProvider {
         let log_path = zermelo_dir.join("logs").join("test-build.log");
         fs::create_dir_all(zermelo_dir.join("logs"))?;
 
+        // Build scripts, procedural macros and `--list` runs also write
+        // profiles. They have no use, so keep them out of the source tree.
+        let unused_profile = zermelo_dir.join("logs").join("unused-%p-%m.profraw");
+
         facts.progress("building the tests with coverage instrumentation");
         let mut rustflags = cargo.rustflags.clone();
         rustflags.extend(["-C".to_owned(), "instrument-coverage".to_owned()]);
@@ -152,6 +156,7 @@ impl Provider for InstrumentedTestsProvider {
             .arg(&cargo.manifest_path)
             .env("CARGO_TARGET_DIR", zermelo_dir.join("instrumented"))
             .env("CARGO_ENCODED_RUSTFLAGS", rustflags.join("\u{1f}"))
+            .env("LLVM_PROFILE_FILE", &unused_profile)
             .env_remove("RUSTFLAGS")
             .stdout(Stdio::piped())
             .stderr(fs::File::create(&log_path)?);
@@ -181,7 +186,6 @@ impl Provider for InstrumentedTestsProvider {
             ));
         }
 
-        let list_profile = zermelo_dir.join("logs").join("list-%p.profraw");
         let mut binaries = Vec::new();
         let mut skipped = Vec::new();
         for (key, target, executable) in built {
@@ -189,7 +193,7 @@ impl Provider for InstrumentedTestsProvider {
                 .package(&key)
                 .ok_or_else(|| InstrumentedTestsError::UnknownPackage(key.clone()))?;
             let target = TargetName::new(target);
-            match list_tests(&executable, &package.manifest_dir, &list_profile) {
+            match list_tests(&executable, &package.manifest_dir, &unused_profile) {
                 Ok(tests) => binaries.push(TestBinary {
                     package: package.name.clone(),
                     target,
@@ -204,7 +208,7 @@ impl Provider for InstrumentedTestsProvider {
                 }),
             }
         }
-        remove_list_profiles(&zermelo_dir.join("logs"));
+        remove_unused_profiles(&zermelo_dir.join("logs"));
         Ok(Outcome::Known(InstrumentedTests { binaries, skipped }))
     }
 }
@@ -242,14 +246,14 @@ fn parse_test_list(output: &str) -> Vec<TestName> {
         .collect()
 }
 
-fn remove_list_profiles(dir: &Utf8Path) {
+fn remove_unused_profiles(dir: &Utf8Path) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with("list-") && name.ends_with(".profraw") {
+        if name.starts_with("unused-") && name.ends_with(".profraw") {
             let _ = fs::remove_file(entry.path());
         }
     }
