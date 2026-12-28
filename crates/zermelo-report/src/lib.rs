@@ -140,6 +140,13 @@ fn write_report_text(out: &mut impl Write, report: &Report) -> io::Result<()> {
         writeln!(out)?;
     }
 
+    for suppressed in &report.suppressed {
+        writeln!(
+            out,
+            "Suppressed {} for {}: {}",
+            suppressed.finding.check, suppressed.finding.subject, suppressed.reason
+        )?;
+    }
     for skipped in &report.skipped {
         writeln!(out, "Skipped {}: {}", skipped.check, skipped.unknown.reason)?;
         if let Some(hint) = &skipped.unknown.hint {

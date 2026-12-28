@@ -1,22 +1,23 @@
-//! Runs `cargo zermelo --level deep` on `fixtures/mutants`.
+//! Runs `cargo zermelo --level deep` on the mutant fixtures.
 //!
-//! The test needs the LLVM tools. Without them, it prints a message and
-//! passes.
+//! The tests need the LLVM tools. Without them, they print a message and
+//! pass.
 
 use std::path::Path;
 use std::process::Command;
 
 use serde_json::Value;
 
-#[test]
-fn only_functions_without_a_check_are_pseudo_tested() {
+/// Returns `None` if a tool for the mutants is missing.
+fn run_deep(fixture: &str) -> Option<Value> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let target = std::env::temp_dir().join(format!("zermelo-deep-{}", std::process::id()));
+    let target =
+        std::env::temp_dir().join(format!("zermelo-deep-{fixture}-{}", std::process::id()));
     let output = Command::new(env!("CARGO_BIN_EXE_cargo-zermelo"))
         .args(["zermelo", "--quiet", "--no-install", "--level", "deep"])
         .args(["--fail-on", "never", "--format", "json"])
         .args(["--test-timeout", "3", "--manifest-path"])
-        .arg(root.join("fixtures/mutants/Cargo.toml"))
+        .arg(root.join("fixtures").join(fixture).join("Cargo.toml"))
         .env("CARGO_TARGET_DIR", &target)
         .output()
         .unwrap();
@@ -27,21 +28,70 @@ fn only_functions_without_a_check_are_pseudo_tested() {
         String::from_utf8_lossy(&output.stderr)
     );
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let skipped = report["skipped"].as_array().unwrap();
-    if let Some(skip) = skipped
-        .iter()
-        .find(|skip| skip["check"] == "pseudo-tested-function")
-    {
-        eprintln!("skipped, probably no LLVM tools: {skip}");
-        return;
-    }
-
-    let functions: Vec<&str> = report["findings"]
+    let skip = report["skipped"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|finding| finding["check"] == "pseudo-tested-function")
-        .map(|finding| finding["subject"]["function"]["name"].as_str().unwrap())
+        .find(|skip| skip["check"] == "pseudo-tested-function");
+    if let Some(skip) = skip {
+        eprintln!("skipped, probably no LLVM tools: {skip}");
+        return None;
+    }
+    Some(report)
+}
+
+/// The names of the tests or functions in the findings of `check`.
+fn reported_by<'a>(findings: impl Iterator<Item = &'a Value>, check: &str) -> Vec<&'a str> {
+    let mut names: Vec<&str> = findings
+        .filter(|finding| finding["check"] == check)
+        .map(|finding| {
+            let subject = finding["subject"].as_object().unwrap();
+            subject
+                .values()
+                .find_map(|value| value["name"].as_str())
+                .unwrap()
+        })
         .collect();
-    assert_eq!(functions, ["unchecked_total"]);
+    names.sort_unstable();
+    names
+}
+
+#[test]
+fn only_functions_without_a_check_are_pseudo_tested() {
+    let Some(report) = run_deep("mutants") else {
+        return;
+    };
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(
+        reported_by(findings.iter(), "pseudo-tested-function"),
+        ["unchecked_total"]
+    );
+}
+
+#[test]
+fn tests_are_compared_by_the_mutants_that_they_kill() {
+    let Some(report) = run_deep("kills") else {
+        return;
+    };
+    let findings = report["findings"].as_array().unwrap();
+    let suppressed = report["suppressed"].as_array().unwrap();
+    assert_eq!(
+        reported_by(findings.iter(), "mutation-subsumed"),
+        ["tests::equal_b"]
+    );
+    assert_eq!(
+        reported_by(findings.iter(), "kills-no-mutant"),
+        ["tests::total_runs"]
+    );
+    assert_eq!(
+        reported_by(findings.iter(), "coverage-subsumed"),
+        ["tests::equal_b", "tests::total_runs"]
+    );
+    assert_eq!(
+        reported_by(
+            suppressed.iter().map(|entry| &entry["finding"]),
+            "coverage-subsumed"
+        ),
+        ["tests::small_low"]
+    );
 }

@@ -8,10 +8,14 @@ zermelo measures the code coverage of a Rust workspace. It also finds tests that
 | `vacuous-test` | `standard` | tests that cannot fail, such as an empty test or `assert!(true)` | **proven** |
 | `duplicate-test` | `standard` | tests with the same body as another test in the package | exact |
 | `pseudo-tested-function` | `deep` | functions that tests run, but whose result no test checks | exact |
+| `mutation-subsumed` | `deep` | tests that detect only broken functions that one other test also detects | exact |
+| `kills-no-mutant` | `deep` | tests that still pass when the functions that they run return trivial values | heuristic |
 | `no-local-coverage` | `fast` | tests that run none of your library code | heuristic |
 | `coverage-subsumed` | `fast` | tests that run only code that another test already runs | heuristic |
 
-A **proven** finding is always correct. An **exact** finding is correct for what it compares: `duplicate-test` compares the code of the tests, but not global state or the environment. `pseudo-tested-function` replaces the body of a function with trivial values, and is correct for the values that it tried. A **heuristic** finding is a lead for you to review. For example, a test that checks one of your constants runs no library code, but it still tests your code.
+A **proven** finding is always correct. An **exact** finding is correct for what it compares: `duplicate-test` compares the code of the tests, but not global state or the environment. `pseudo-tested-function` and `mutation-subsumed` replace the body of a function with trivial values, and are correct for the values that they tried. A **heuristic** finding is a lead for you to review. For example, a test that checks one of your constants runs no library code, but it still tests your code.
+
+At `--level deep`, zermelo removes a `coverage-subsumed` finding if the test is the only one that detects a broken function. The report lists each removed finding and the reason.
 
 zermelo is at an early stage.
 

@@ -103,10 +103,9 @@ Each entry has:
 ### `coverage-subsumed` is a heuristic
 
 - **Limit:** It compares the sets of library regions that tests run.
-- **Effect:** Two tests can run the same code with different values, or check different results. Both are useful, but one is reported.
+- **Effect:** Two tests can run the same code with different values, or check different results. Both are useful, but one is reported. At `--level deep`, zermelo removes the finding if only this test detects a mutant.
 - **Possible paths:**
-  1. Compare the mutants that each test kills, instead of the regions that it runs.
-  2. Use checked coverage: compare only the regions that flow into each test's assertions (dynamic slicing from the assertions).
+  1. Use checked coverage: compare only the regions that flow into each test's assertions (dynamic slicing from the assertions).
 
 ## Mutants
 
@@ -137,6 +136,14 @@ Each entry has:
 - **Possible paths:**
   1. Try more values for each type.
   2. Add an option or an attribute to exclude a function.
+
+### `mutation-subsumed` knows only what the mutants show
+
+- **Limit:** zermelo tries only trivial replacements of whole functions. Two tests that check different inputs of one function often detect the same mutants. A mutant that gives the same result as the original code is counted as a mutant that no test detects.
+- **Effect:** `mutation-subsumed` can report a test that checks a case that no other test checks. `kills-no-mutant` can report a test because all mutants of its functions are equal to the original code for the inputs of the test.
+- **Possible paths:**
+  1. Add mutants that change one operator or one branch.
+  2. Compare the values that the tests give to each function.
 
 ### Code that runs in another process is not connected to a test
 

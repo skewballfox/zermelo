@@ -14,6 +14,8 @@
 //! | [`VacuousTest`] | standard | sound | tests that cannot fail |
 //! | [`DuplicateTest`] | standard | exact-relative | tests with a body identical to another test |
 //! | [`PseudoTestedFunction`] | deep | exact-relative | functions that tests run, but whose result no test checks |
+//! | [`MutationSubsumed`] | deep | exact-relative | tests that detect only mutants that one other test also detects |
+//! | [`KillsNoMutant`] | deep | heuristic | tests that run mutated functions, but detect no mutant |
 //!
 //! # Example
 //!
@@ -32,19 +34,24 @@
 
 mod coverage_subsumed;
 mod duplicate_test;
+mod kills;
+mod kills_no_mutant;
 mod mir_tests;
+mod mutation_subsumed;
 mod no_local_coverage;
 mod no_workspace_mentions;
 mod pseudo_tested_function;
 mod vacuous_test;
 
-pub use coverage_subsumed::{CoverageSubsumed, coverage_subsumed};
+pub use coverage_subsumed::{CoverageSubsumed, coverage_subsumed, suppress_unique_kills};
 pub use duplicate_test::{DuplicateTest, duplicate_test};
+pub use kills_no_mutant::{KillsNoMutant, kills_no_mutant};
+pub use mutation_subsumed::{MutationSubsumed, mutation_subsumed};
 pub use no_local_coverage::{NoLocalCoverage, no_local_coverage};
 pub use no_workspace_mentions::{NoWorkspaceMentions, no_workspace_mentions};
 pub use pseudo_tested_function::{PseudoTestedFunction, pseudo_tested_function};
 pub use vacuous_test::{VacuousTest, vacuous_test};
-use zermelo_cargo::PerTestCoverageProvider;
+use zermelo_cargo::{MutantResultsProvider, PerTestCoverageProvider};
 use zermelo_core::{Check, Cx, Level, Outcome, Report, run_checks};
 
 /// Returns all checks, in the order of their level.
@@ -62,10 +69,15 @@ pub fn all() -> Vec<Box<dyn Check>> {
         Box::new(VacuousTest),
         Box::new(DuplicateTest),
         Box::new(PseudoTestedFunction),
+        Box::new(MutationSubsumed),
+        Box::new(KillsNoMutant),
     ]
 }
 
 /// Runs all checks at `level` and adds the coverage summary to the report.
+///
+/// At [`Level::Deep`], the function also uses the mutant results to suppress
+/// wrong findings. See [`suppress_unique_kills`].
 ///
 /// The function does not stop at a failure. The report records failures and
 /// skipped checks.
@@ -86,6 +98,16 @@ pub fn analyze(cx: &mut Cx, level: Level) -> Report {
     let mut report = run_checks(cx, &checks, level);
     if let Ok(Outcome::Known(coverage)) = cx.get::<PerTestCoverageProvider>(&()) {
         report.coverage = Some(coverage.summary());
+    }
+    let mutants_failed = report
+        .failures
+        .iter()
+        .any(|failure| failure.check == PseudoTestedFunction.id());
+    if level >= PseudoTestedFunction.level()
+        && !mutants_failed
+        && let Ok(Outcome::Known(results)) = cx.get::<MutantResultsProvider>(&())
+    {
+        suppress_unique_kills(&mut report, &results);
     }
     report
 }

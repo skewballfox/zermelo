@@ -1,14 +1,19 @@
-use zermelo_cargo::{PerTestCoverage, PerTestCoverageProvider, RegionIndex, Scope};
+use zermelo_cargo::{MutantResults, PerTestCoverage, PerTestCoverageProvider, RegionIndex, Scope};
 use zermelo_core::{
-    BoxError, Check, CheckId, Cx, Finding, Level, Outcome, Requirement, Soundness, Subject, TestId,
-    known,
+    BoxError, Check, CheckId, Cx, Finding, Level, Outcome, Report, Requirement, Soundness, Subject,
+    SuppressedFinding, TestId, known,
 };
+
+use crate::kills::Kills;
 
 /// Finds passed tests whose library coverage is a subset of the library
 /// coverage of one other passed test.
 ///
 /// The check is a heuristic. Two tests can run the same code with different
 /// values, or check different results.
+///
+/// If the run also has mutant results, use [`suppress_unique_kills`] to remove
+/// findings that the results show to be wrong.
 ///
 /// When two tests have the same coverage, the check reports only the test
 /// with the greater name. Thus the check never suggests that you remove both.
@@ -21,7 +26,7 @@ use zermelo_core::{
 /// ```
 pub struct CoverageSubsumed;
 
-const ID: CheckId = CheckId::new("coverage-subsumed");
+pub(crate) const ID: CheckId = CheckId::new("coverage-subsumed");
 const SHOWN_SUPERSETS: usize = 3;
 
 impl Check for CoverageSubsumed {
@@ -141,6 +146,40 @@ pub fn coverage_subsumed(coverage: &PerTestCoverage) -> Vec<Finding> {
     findings
 }
 
+/// Suppresses each finding of [`CoverageSubsumed`] for a test that detects a
+/// mutant that no other test detects.
+///
+/// The function moves these findings to [`Report::suppressed`] and gives the
+/// mutant as the reason. It does not change other findings.
+///
+/// ```
+/// use zermelo_cargo::MutantResults;
+/// use zermelo_core::{Level, Report};
+///
+/// let mut report = Report::new(Level::Deep);
+/// let results = MutantResults { functions: Vec::new() };
+/// zermelo_checks::suppress_unique_kills(&mut report, &results);
+/// assert!(report.suppressed.is_empty());
+/// ```
+pub fn suppress_unique_kills(report: &mut Report, results: &MutantResults) {
+    let kills = Kills::new(results);
+    for finding in std::mem::take(&mut report.findings) {
+        let unique = (finding.check == ID)
+            .then(|| kills.only_killed_by(finding.subject.test()?))
+            .flatten();
+        match unique {
+            Some(mutant) => report.suppressed.push(SuppressedFinding {
+                reason: format!(
+                    "only this test detects the mutant {}",
+                    kills.describe(mutant)
+                ),
+                finding,
+            }),
+            None => report.findings.push(finding),
+        }
+    }
+}
+
 /// Returns `true` if every element of `small` is in `large`. Both slices
 /// must be in ascending order.
 fn is_subset(small: &[RegionIndex], large: &[RegionIndex]) -> bool {
@@ -152,10 +191,10 @@ fn is_subset(small: &[RegionIndex], large: &[RegionIndex]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use zermelo_cargo::{Scope, TestStatus};
+    use zermelo_cargo::{MutantOutcome, Scope, TestStatus};
 
     use super::*;
-    use crate::fixture::coverage;
+    use crate::fixture::{coverage, mutant_results, test_id};
 
     fn reported(findings: &[Finding]) -> Vec<&str> {
         findings
@@ -202,6 +241,35 @@ mod tests {
             ],
         );
         assert_eq!(reported(&coverage_subsumed(&data)), ["with_extra"]);
+    }
+
+    #[test]
+    fn only_a_test_with_a_unique_kill_is_suppressed() {
+        let data = coverage(
+            &[Scope::Library; 2],
+            &[
+                ("all", TestStatus::Passed, &[0, 1]),
+                ("shared", TestStatus::Passed, &[0]),
+                ("unique", TestStatus::Passed, &[0]),
+            ],
+        );
+        let mut report = Report::new(Level::Deep);
+        report.findings = coverage_subsumed(&data);
+        assert_eq!(reported(&report.findings), ["shared", "unique"]);
+
+        let killed =
+            |names: &[&str]| MutantOutcome::Killed(names.iter().copied().map(test_id).collect());
+        let tests: &[&str] = &["all", "shared", "unique"];
+        let results = mutant_results(vec![(
+            "f",
+            vec![
+                (tests, killed(&["all", "shared"])),
+                (tests, killed(&["unique"])),
+            ],
+        )]);
+        suppress_unique_kills(&mut report, &results);
+        assert_eq!(reported(&report.findings), ["shared"]);
+        assert_eq!(report.suppressed.len(), 1);
     }
 
     #[test]

@@ -20,6 +20,21 @@ pub struct CheckFailure {
     pub message: String,
 }
 
+/// A finding that another fact of the same run shows to be wrong.
+///
+/// ```
+/// use zermelo_core::{Level, Report};
+///
+/// assert!(Report::new(Level::Fast).suppressed.is_empty());
+/// ```
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SuppressedFinding {
+    /// The finding.
+    pub finding: Finding,
+    /// Why the finding is wrong.
+    pub reason: String,
+}
+
 /// The number of coverage regions in a scope, and how many of them ran.
 ///
 /// ```
@@ -82,6 +97,9 @@ pub struct Report {
     pub coverage: Option<CoverageSummary>,
     /// The findings, strongest first.
     pub findings: Vec<Finding>,
+    /// Findings that a check made, but that another fact shows to be wrong.
+    #[serde(default)]
+    pub suppressed: Vec<SuppressedFinding>,
     /// Checks that did not run.
     pub skipped: Vec<SkippedCheck>,
     /// Checks that failed.
@@ -97,6 +115,7 @@ impl Report {
             level,
             coverage: None,
             findings: Vec::new(),
+            suppressed: Vec::new(),
             skipped: Vec::new(),
             failures: Vec::new(),
         }

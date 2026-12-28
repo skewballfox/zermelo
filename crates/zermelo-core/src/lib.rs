@@ -87,7 +87,9 @@ pub use finding::{
 };
 pub use fingerprint::{Fingerprint, FingerprintBuilder};
 pub use outcome::{Outcome, Unknown};
-pub use report::{CheckFailure, CoverageSummary, RegionCounts, Report, SkippedCheck};
+pub use report::{
+    CheckFailure, CoverageSummary, RegionCounts, Report, SkippedCheck, SuppressedFinding,
+};
 
 /// Gets the value from an [`Outcome::Known`], or returns early with the
 /// [`Outcome::Unknown`].
