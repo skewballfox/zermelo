@@ -124,6 +124,19 @@ fn a_hazard_blocks_every_proof() {
 }
 
 #[test]
+fn only_identical_tests_are_duplicates() {
+    if !toolchain_installed() {
+        eprintln!("skipped: {} is not installed", zermelo_mir_toolchain());
+        return;
+    }
+    let report = run_standard("duplicates");
+    assert_eq!(
+        reported_by(&report, "duplicate-test"),
+        ["tests::duplicate_closures", "tests::duplicate_same_body"]
+    );
+}
+
+#[test]
 fn only_tests_that_cannot_fail_are_vacuous() {
     if !toolchain_installed() {
         eprintln!("skipped: {} is not installed", zermelo_mir_toolchain());

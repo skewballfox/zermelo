@@ -194,6 +194,29 @@ Each entry has:
 - **Possible paths:**
   1. Resolve the included path, and decide by whether the file is in a workspace member and is not a test fixture.
 
+### `duplicate-test` is not sound
+
+- **Limit:** It compares the code of two tests. It does not compare what the code reads at run time: global state, the environment, files, the thread name, and the source position of a caller.
+- **Effect:** Two identical tests that depend on one of these can behave differently, but one is reported. This is rare. `--fail-on sound` does not fail on these findings.
+- **Possible paths:**
+  1. Build the call graph of each test, with its dependencies. Report a sound finding when no reachable function uses a `static`, a foreign function, an intrinsic for the caller location, or a call that cannot be resolved.
+
+### `duplicate-test` misses some identical tests
+
+- **Limit:** Items in a test (a nested `fn`, `const`, `static` or type), inline `const` blocks and `async` blocks are compared by identity, not by content. Items in different crates or modules are always different, also when their code is the same. The message of `assert!(condition)` contains the source text of the condition.
+- **Effect:** A pair of identical tests is not reported if it uses one of these. Examples are two `#[tokio::test]` functions, a unit test and an integration test, tests that call their own copies of a helper, and `assert!(a > 0)` next to `assert!(b > 0)`.
+- **Possible paths:**
+  1. Hash the bodies of nested functions, constants and coroutines, as the driver does for closures.
+  2. Give the library crate and its unit-test build the same identity, so that unit tests and integration tests compare equal.
+  3. Compare helpers by the hash of their bodies.
+
+### `duplicate-test` does not report tests from one macro definition
+
+- **Limit:** Tests with the same source position count as one test. This prevents a report for a shared module that is compiled into many integration tests. But functions that a `macro_rules!` macro names itself also have the same position.
+- **Effect:** Identical tests from two calls of such a macro are not reported.
+- **Possible paths:**
+  1. Record the position of the macro call next to the position of the function.
+
 ### `vacuous-test` knows only a few forms
 
 - **Limit:** It reports an empty body, and the assertions `assert!`, `assert_eq!` and `assert_ne!` on literals, on a `true` constant in the test itself, or on the same local variable two times. Compared values must have a built-in type: integers, `bool`, `char`, `str`, and references, tuples, arrays and slices of these. Tests with `#[should_panic]`, `#[ignore]` or a return value are not examined.

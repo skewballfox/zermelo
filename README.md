@@ -6,10 +6,11 @@ zermelo measures the code coverage of a Rust workspace. It also finds tests that
 |---|---|---|---|
 | `no-workspace-mentions` | `standard` | tests that mention nothing from your workspace, so no change to your code can change their result | **proven** |
 | `vacuous-test` | `standard` | tests that cannot fail, such as an empty test or `assert!(true)` | **proven** |
+| `duplicate-test` | `standard` | tests with the same body as another test in the package | exact |
 | `no-local-coverage` | `fast` | tests that run none of your library code | heuristic |
 | `coverage-subsumed` | `fast` | tests that run only code that another test already runs | heuristic |
 
-A **proven** finding is always correct. A **heuristic** finding is a lead for you to review. For example, a test that checks one of your constants runs no library code, but it still tests your code.
+A **proven** finding is always correct. An **exact** finding is correct for what it compares: `duplicate-test` compares the code of the tests, but not global state or the environment. A **heuristic** finding is a lead for you to review. For example, a test that checks one of your constants runs no library code, but it still tests your code.
 
 zermelo is at an early stage.
 

@@ -14,7 +14,7 @@
 //!
 //! ```
 //! use zermelo_core::{PackageName, TestName};
-//! use zermelo_mir::{CrateFacts, CrateName, Location, TestFacts, Vacuity, Verdict};
+//! use zermelo_mir::{BodyHash, CrateFacts, CrateName, Location, TestFacts, Vacuity, Verdict};
 //!
 //! let facts = CrateFacts {
 //!     schema: zermelo_mir::SCHEMA,
@@ -29,6 +29,7 @@
 //!         location: Location::new("src/lib.rs", 40, 5),
 //!         verdict: Verdict::NoWorkspaceMentions,
 //!         vacuity: Vacuity::NotProven,
+//!         body: BodyHash::new("5d41402abc4b2a76"),
 //!     }],
 //! };
 //! assert!(facts.tests[0].verdict.is_no_workspace_mentions());
@@ -41,7 +42,7 @@ use zermelo_core::{PackageName, TestName};
 
 /// The version of the format. Increase it when you change a type in this
 /// crate.
-pub const SCHEMA: u32 = 2;
+pub const SCHEMA: u32 = 3;
 
 /// The nightly toolchain that the driver is built with. It must agree with
 /// `crates/zermelo-driver/rust-toolchain.toml`.
@@ -256,6 +257,37 @@ pub enum Vacuity {
     NotProven,
 }
 
+/// A hash of what a test does.
+///
+/// The hash contains the resolved, macro-expanded code of the test and its
+/// closures. It also contains the attributes `#[ignore]` and
+/// `#[should_panic]`. It does not contain local variable names or source
+/// positions.
+///
+/// Compare hashes only if they come from the same run of the driver.
+///
+/// ```
+/// use zermelo_mir::BodyHash;
+///
+/// assert_eq!(BodyHash::new("5d41402a").as_str(), "5d41402a");
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct BodyHash(String);
+
+impl BodyHash {
+    /// Makes a body hash from its text.
+    pub fn new(hash: impl Into<String>) -> Self {
+        Self(hash.into())
+    }
+
+    /// Returns the hash as a string.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// The analysis of one test function.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TestFacts {
@@ -267,6 +299,8 @@ pub struct TestFacts {
     pub verdict: Verdict,
     /// Tells if the test is vacuous.
     pub vacuity: Vacuity,
+    /// The hash of the test body.
+    pub body: BodyHash,
 }
 
 /// The facts of one compiled crate.

@@ -12,6 +12,7 @@
 //! | [`CoverageSubsumed`] | fast | heuristic | tests whose library coverage another test also has |
 //! | [`NoWorkspaceMentions`] | standard | sound | tests that no change to workspace code can affect |
 //! | [`VacuousTest`] | standard | sound | tests that cannot fail |
+//! | [`DuplicateTest`] | standard | exact-relative | tests with a body identical to another test |
 //!
 //! # Example
 //!
@@ -29,12 +30,14 @@
 //! ```
 
 mod coverage_subsumed;
+mod duplicate_test;
 mod mir_tests;
 mod no_local_coverage;
 mod no_workspace_mentions;
 mod vacuous_test;
 
 pub use coverage_subsumed::{CoverageSubsumed, coverage_subsumed};
+pub use duplicate_test::{DuplicateTest, duplicate_test};
 pub use no_local_coverage::{NoLocalCoverage, no_local_coverage};
 pub use no_workspace_mentions::{NoWorkspaceMentions, no_workspace_mentions};
 pub use vacuous_test::{VacuousTest, vacuous_test};
@@ -54,6 +57,7 @@ pub fn all() -> Vec<Box<dyn Check>> {
         Box::new(CoverageSubsumed),
         Box::new(NoWorkspaceMentions),
         Box::new(VacuousTest),
+        Box::new(DuplicateTest),
     ]
 }
 
@@ -90,7 +94,9 @@ pub(crate) mod fixture {
         TestRun, TestStatus,
     };
     use zermelo_core::{Finding, PackageName, Subject, TargetName, TestId, TestName};
-    use zermelo_mir::{CrateFacts, CrateName, Hazard, Location, TestFacts, Vacuity, Verdict};
+    use zermelo_mir::{
+        BodyHash, CrateFacts, CrateName, Hazard, Location, TestFacts, Vacuity, Verdict,
+    };
 
     /// The package `demo` with the targets `demo` and `my-tests`.
     pub fn graph() -> BuildGraph {
@@ -126,7 +132,7 @@ pub(crate) mod fixture {
         }
     }
 
-    /// A test that no MIR check reports.
+    /// A test that no MIR check reports. Its body hash is its name.
     pub fn test_facts(name: &str) -> TestFacts {
         TestFacts {
             name: TestName::new(name),
@@ -135,6 +141,7 @@ pub(crate) mod fixture {
                 reason: "not analyzed".to_owned(),
             },
             vacuity: Vacuity::NotProven,
+            body: BodyHash::new(name),
         }
     }
 
