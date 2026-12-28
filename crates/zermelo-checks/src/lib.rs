@@ -13,6 +13,7 @@
 //! | [`NoWorkspaceMentions`] | standard | sound | tests that no change to workspace code can affect |
 //! | [`VacuousTest`] | standard | sound | tests that cannot fail |
 //! | [`DuplicateTest`] | standard | exact-relative | tests with a body identical to another test |
+//! | [`PseudoTestedFunction`] | deep | exact-relative | functions that tests run, but whose result no test checks |
 //!
 //! # Example
 //!
@@ -34,12 +35,14 @@ mod duplicate_test;
 mod mir_tests;
 mod no_local_coverage;
 mod no_workspace_mentions;
+mod pseudo_tested_function;
 mod vacuous_test;
 
 pub use coverage_subsumed::{CoverageSubsumed, coverage_subsumed};
 pub use duplicate_test::{DuplicateTest, duplicate_test};
 pub use no_local_coverage::{NoLocalCoverage, no_local_coverage};
 pub use no_workspace_mentions::{NoWorkspaceMentions, no_workspace_mentions};
+pub use pseudo_tested_function::{PseudoTestedFunction, pseudo_tested_function};
 pub use vacuous_test::{VacuousTest, vacuous_test};
 use zermelo_cargo::PerTestCoverageProvider;
 use zermelo_core::{Check, Cx, Level, Outcome, Report, run_checks};
@@ -58,6 +61,7 @@ pub fn all() -> Vec<Box<dyn Check>> {
         Box::new(NoWorkspaceMentions),
         Box::new(VacuousTest),
         Box::new(DuplicateTest),
+        Box::new(PseudoTestedFunction),
     ]
 }
 
@@ -89,11 +93,14 @@ pub fn analyze(cx: &mut Cx, level: Level) -> Report {
 #[cfg(test)]
 pub(crate) mod fixture {
     use zermelo_cargo::{
-        BuildGraph, FileIndex, FileOwner, LineCol, Membership, PackageInfo, PackageKey,
-        PackageSource, PerTestCoverage, Region, RegionIndex, Scope, SourceFile, Span, TestCoverage,
-        TestRun, TestStatus,
+        BuildGraph, FileIndex, FileOwner, LineCol, Membership, Mutant, MutantOutcome,
+        MutantResults, MutatedFunction, PackageInfo, PackageKey, PackageSource, PerTestCoverage,
+        Region, RegionIndex, Replacement, Scope, SourceFile, Span, TestCoverage, TestRun,
+        TestStatus,
     };
-    use zermelo_core::{Finding, PackageName, Subject, TargetName, TestId, TestName};
+    use zermelo_core::{
+        Finding, FunctionId, FunctionName, PackageName, SourcePath, TargetName, TestId, TestName,
+    };
     use zermelo_mir::{
         BodyHash, CrateFacts, CrateName, Hazard, Location, TestFacts, Vacuity, Verdict,
     };
@@ -149,10 +156,49 @@ pub(crate) mod fixture {
     pub fn reported(findings: &[Finding]) -> Vec<String> {
         findings
             .iter()
-            .map(|finding| match &finding.subject {
-                Subject::Test { test } => format!("{} {}", test.target, test.name),
-            })
+            .filter_map(|finding| finding.subject.test())
+            .map(|test| format!("{} {}", test.target, test.name))
             .collect()
+    }
+
+    pub fn test_id(name: &str) -> TestId {
+        TestId {
+            package: PackageName::new("demo"),
+            target: TargetName::new("demo"),
+            name: TestName::new(name),
+        }
+    }
+
+    /// The tests that run for a mutant, and its outcome.
+    pub type MutantSpec<'a> = (&'a [&'a str], MutantOutcome);
+
+    /// Mutants for each function name.
+    pub fn mutant_results(functions: Vec<(&str, Vec<MutantSpec<'_>>)>) -> MutantResults {
+        let position = LineCol { line: 1, col: 1 };
+        MutantResults {
+            functions: functions
+                .into_iter()
+                .map(|(name, mutants)| MutatedFunction {
+                    id: FunctionId {
+                        package: PackageName::new("demo"),
+                        file: SourcePath::new("src/lib.rs"),
+                        name: FunctionName::new(name),
+                    },
+                    span: Span {
+                        start: position,
+                        end: position,
+                    },
+                    mutants: mutants
+                        .into_iter()
+                        .map(|(tests, outcome)| Mutant {
+                            replacement: Replacement::new("0"),
+                            tests: tests.iter().copied().map(test_id).collect(),
+                            outcome,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }
     }
 
     /// Coverage with one region for each scope in `scopes`, and one test for
@@ -174,11 +220,7 @@ pub(crate) mod fixture {
         let tests = tests
             .iter()
             .map(|&(name, status, covered)| TestRun {
-                id: TestId {
-                    package: PackageName::new("demo"),
-                    target: TargetName::new("demo"),
-                    name: TestName::new(name),
-                },
+                id: test_id(name),
                 status,
                 coverage: TestCoverage::Measured(
                     covered.iter().copied().map(RegionIndex::new).collect(),

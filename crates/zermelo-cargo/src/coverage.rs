@@ -2,11 +2,9 @@ use std::collections::HashMap;
 use std::fmt::{self, Write as _};
 use std::fs;
 use std::io;
-use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::ops::ControlFlow;
+use std::process::Command;
+use std::time::Duration;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::de::{IgnoredAny, SeqAccess, Visitor};
@@ -17,6 +15,7 @@ use zermelo_core::{
 };
 
 use crate::process::{CommandError, stdout_of};
+use crate::run::{for_each_parallel, run_with_timeout, test_command};
 use crate::{
     BuildGraph, BuildGraphProvider, CargoConfig, FileOwner, InstrumentedTestsProvider, LlvmTools,
     LlvmToolsProvider, MissingConfig, SkippedTarget, SourceHashProvider, TestBinary,
@@ -429,34 +428,21 @@ impl Provider for PerTestCoverageProvider {
         let mut interner = Interner::new(&graph);
         let mut runs = Vec::with_capacity(jobs.len());
         let mut first_error = None;
-        let next = AtomicUsize::new(0);
-        let (sender, receiver) = mpsc::channel();
-        thread::scope(|scope| {
-            for _ in 0..cargo.jobs.get().min(jobs.len().max(1)) {
-                let sender = sender.clone();
-                let (jobs, next, runner) = (&jobs, &next, &runner);
-                scope.spawn(move || {
-                    loop {
-                        let index = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(job) = jobs.get(index) else { break };
-                        if sender.send((index, runner.run(index, job))).is_err() {
-                            break;
-                        }
-                    }
-                });
-            }
-            drop(sender);
-            for (index, result) in receiver {
-                let job = &jobs[index];
-                match result.and_then(|outcome| interner.add(job, outcome)) {
-                    Ok(run) => runs.push(run),
-                    Err(err) => {
-                        first_error.get_or_insert(err);
-                        next.store(jobs.len(), Ordering::Relaxed);
-                    }
+        for_each_parallel(
+            cargo.jobs,
+            &jobs,
+            |index, job| runner.run(index, job),
+            |index, result| match result.and_then(|outcome| interner.add(&jobs[index], outcome)) {
+                Ok(run) => {
+                    runs.push(run);
+                    ControlFlow::Continue(())
                 }
-            }
-        });
+                Err(err) => {
+                    first_error = Some(err);
+                    ControlFlow::Break(())
+                }
+            },
+        );
         if let Some(err) = first_error {
             return Err(err);
         }
@@ -492,16 +478,13 @@ impl Runner<'_> {
     fn run(&self, index: usize, job: &Job<'_>) -> Result<JobOutcome, CoverageError> {
         let dir = self.profiles.join(format!("job-{index}"));
         fs::create_dir_all(&dir).map_err(io_error(&dir))?;
-        let mut command = Command::new(&job.binary.executable);
-        command
-            .args([job.test.as_str(), "--exact", "--test-threads=1", "-q"])
-            .current_dir(&job.binary.manifest_dir)
-            .env("LLVM_PROFILE_FILE", dir.join("%p-%m.profraw"))
-            .env("CARGO_MANIFEST_DIR", &job.binary.manifest_dir)
-            .env("CARGO_PKG_NAME", job.binary.package.as_str())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+        let mut command = test_command(
+            &job.binary.executable,
+            &job.binary.manifest_dir,
+            &job.binary.package,
+            job.test,
+        );
+        command.env("LLVM_PROFILE_FILE", dir.join("%p-%m.profraw"));
         let status = run_with_timeout(&mut command, self.timeout)
             .map_err(io_error(&job.binary.executable))?;
 
@@ -539,26 +522,6 @@ impl Runner<'_> {
             status,
             export: Some(export),
         })
-    }
-}
-
-fn run_with_timeout(command: &mut Command, timeout: Duration) -> io::Result<TestStatus> {
-    let mut child = command.spawn()?;
-    let deadline = Instant::now() + timeout;
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(if status.success() {
-                TestStatus::Passed
-            } else {
-                TestStatus::Failed
-            });
-        }
-        if Instant::now() >= deadline {
-            child.kill()?;
-            child.wait()?;
-            return Ok(TestStatus::TimedOut);
-        }
-        thread::sleep(Duration::from_millis(10));
     }
 }
 

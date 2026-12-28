@@ -12,6 +12,7 @@
 //! | [`LlvmToolsProvider`] | [`LlvmTools`]: `llvm-profdata` and `llvm-cov` | no |
 //! | [`InstrumentedTestsProvider`] | [`InstrumentedTests`]: test executables and test names | no |
 //! | [`PerTestCoverageProvider`] | [`PerTestCoverage`]: the regions that each test ran | yes |
+//! | [`MutantResultsProvider`] | [`MutantResults`]: what the tests do when a function returns a trivial value | yes |
 //! | [`MirDriverProvider`] | [`MirDriver`]: the pinned toolchain and the MIR driver, installed when missing | no |
 //! | [`MirFactsProvider`] | [`MirFacts`]: the results of the MIR driver for each crate | yes |
 //!
@@ -48,12 +49,16 @@
 mod build_graph;
 mod config;
 mod coverage;
+mod functions;
 mod llvm;
 mod mir;
+mod mutants;
 mod process;
+mod run;
 mod source;
 mod test_build;
 mod toolchain;
+mod workspace_copy;
 
 pub use build_graph::{
     BuildGraph, BuildGraphError, BuildGraphProvider, FileOwner, Membership, PackageInfo,
@@ -64,10 +69,14 @@ pub use coverage::{
     CoverageError, FileIndex, LineCol, PerTestCoverage, PerTestCoverageProvider, Region,
     RegionIndex, Scope, SourceFile, Span, TestCoverage, TestRun, TestStatus,
 };
+pub use functions::Replacement;
 pub use llvm::{LlvmTools, LlvmToolsError, LlvmToolsProvider};
 pub use mir::{
     DriverSource, InstallPolicy, LIBRARY_PATH_VAR, MirConfig, MirDriver, MirDriverProvider,
     MirError, MirFacts, MirFactsProvider, MissingMirConfig,
+};
+pub use mutants::{
+    Mutant, MutantError, MutantOutcome, MutantResults, MutantResultsProvider, MutatedFunction,
 };
 pub use process::CommandError;
 pub use source::{SourceHash, SourceHashError, SourceHashProvider};

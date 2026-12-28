@@ -99,6 +99,59 @@ name_newtype!(
     TestName
 );
 
+name_newtype!(
+    /// The path of a source file, relative to the workspace root.
+    ///
+    /// ```
+    /// use zermelo_core::SourcePath;
+    ///
+    /// assert_eq!(SourcePath::new("src/lib.rs").as_str(), "src/lib.rs");
+    /// ```
+    SourcePath
+);
+
+name_newtype!(
+    /// The name of a function in its file, with its inline modules and its
+    /// type, for example `parser::Lexer::next`.
+    ///
+    /// ```
+    /// use zermelo_core::FunctionName;
+    ///
+    /// assert_eq!(FunctionName::new("Lexer::next").as_str(), "Lexer::next");
+    /// ```
+    FunctionName
+);
+
+/// The identity of one function: the package, the file, and the name.
+///
+/// # Example
+///
+/// ```
+/// use zermelo_core::{FunctionId, FunctionName, PackageName, SourcePath};
+///
+/// let id = FunctionId {
+///     package: PackageName::new("demo"),
+///     file: SourcePath::new("src/lib.rs"),
+///     name: FunctionName::new("add"),
+/// };
+/// assert_eq!(id.to_string(), "demo src/lib.rs add");
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct FunctionId {
+    /// The package that contains the function.
+    pub package: PackageName,
+    /// The file that contains the function.
+    pub file: SourcePath,
+    /// The name of the function in the file.
+    pub name: FunctionName,
+}
+
+impl fmt::Display for FunctionId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {} {}", self.package, self.file, self.name)
+    }
+}
+
 /// The identity of one test: the package, the target, and the test name.
 ///
 /// # Example
@@ -170,12 +223,40 @@ pub enum Subject {
         /// The test.
         test: TestId,
     },
+    /// One function that is not a test.
+    Function {
+        /// The function.
+        function: FunctionId,
+    },
+}
+
+impl Subject {
+    /// Returns the test, if the subject is a test.
+    ///
+    /// ```
+    /// use zermelo_core::{PackageName, Subject, TargetName, TestId, TestName};
+    ///
+    /// let test = TestId {
+    ///     package: PackageName::new("demo"),
+    ///     target: TargetName::new("demo"),
+    ///     name: TestName::new("tests::adds"),
+    /// };
+    /// assert_eq!(Subject::Test { test: test.clone() }.test(), Some(&test));
+    /// ```
+    #[must_use]
+    pub fn test(&self) -> Option<&TestId> {
+        match self {
+            Subject::Test { test } => Some(test),
+            Subject::Function { .. } => None,
+        }
+    }
 }
 
 impl fmt::Display for Subject {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Subject::Test { test } => write!(f, "test {test}"),
+            Subject::Function { function } => write!(f, "function {function}"),
         }
     }
 }

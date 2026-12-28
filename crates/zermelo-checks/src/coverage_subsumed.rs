@@ -160,9 +160,7 @@ mod tests {
     fn reported(findings: &[Finding]) -> Vec<&str> {
         findings
             .iter()
-            .map(|finding| match &finding.subject {
-                Subject::Test { test } => test.name.as_str(),
-            })
+            .filter_map(|finding| Some(finding.subject.test()?.name.as_str()))
             .collect()
     }
 

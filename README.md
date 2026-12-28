@@ -7,10 +7,11 @@ zermelo measures the code coverage of a Rust workspace. It also finds tests that
 | `no-workspace-mentions` | `standard` | tests that mention nothing from your workspace, so no change to your code can change their result | **proven** |
 | `vacuous-test` | `standard` | tests that cannot fail, such as an empty test or `assert!(true)` | **proven** |
 | `duplicate-test` | `standard` | tests with the same body as another test in the package | exact |
+| `pseudo-tested-function` | `deep` | functions that tests run, but whose result no test checks | exact |
 | `no-local-coverage` | `fast` | tests that run none of your library code | heuristic |
 | `coverage-subsumed` | `fast` | tests that run only code that another test already runs | heuristic |
 
-A **proven** finding is always correct. An **exact** finding is correct for what it compares: `duplicate-test` compares the code of the tests, but not global state or the environment. A **heuristic** finding is a lead for you to review. For example, a test that checks one of your constants runs no library code, but it still tests your code.
+A **proven** finding is always correct. An **exact** finding is correct for what it compares: `duplicate-test` compares the code of the tests, but not global state or the environment. `pseudo-tested-function` replaces the body of a function with trivial values, and is correct for the values that it tried. A **heuristic** finding is a lead for you to review. For example, a test that checks one of your constants runs no library code, but it still tests your code.
 
 zermelo is at an early stage.
 
@@ -73,7 +74,7 @@ cargo zermelo explain Z5ea4c13637
 
 | Option | Default | What it does |
 |---|---|---|
-| `--level fast\|standard\|deep` | `fast` | Sets how much work to do. `standard` adds the checks that read compiler data. `deep` has no extra checks yet. |
+| `--level fast\|standard\|deep` | `fast` | Sets how much work to do. `standard` adds the checks that read compiler data. `deep` adds the checks that change your functions in a copy of the workspace and run the tests again. This can take a long time. |
 | `--format text\|json` | `text` | Sets the output format. |
 | `--fail-on sound\|exact\|heuristic\|never` | `sound` | Exits with status 1 if a finding is at least this strong. |
 | `--manifest-path <PATH>` | nearest `Cargo.toml` | Sets the workspace to check. |

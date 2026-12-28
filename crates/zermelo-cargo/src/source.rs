@@ -9,7 +9,7 @@ use zermelo_core::{
     Config, Cost, Fact, Facts, Fingerprint, FingerprintBuilder, GetError, Outcome, Provider, known,
 };
 
-use crate::{BuildGraphProvider, CargoConfig, MissingConfig, ToolchainProvider};
+use crate::{BuildGraph, BuildGraphProvider, CargoConfig, MissingConfig, ToolchainProvider};
 
 /// A fingerprint of the workspace sources, the lock file, the toolchain and
 /// the compiler flags.
@@ -95,45 +95,58 @@ impl Provider for SourceHashProvider {
         let graph = known!(facts.get::<BuildGraphProvider>(config, &())?);
         let toolchain = known!(facts.get::<ToolchainProvider>(config, &())?);
 
-        let mut roots: Vec<Utf8PathBuf> = graph
-            .members()
-            .map(|member| member.manifest_dir.clone())
-            .collect();
-        roots.sort();
-        roots.dedup_by(|inner, outer| inner.starts_with(&*outer));
-
         let mut builder = FingerprintBuilder::new("source-hash");
         builder
             .str(&toolchain.version_info)
             .serde(&cargo.rustflags)?
             .serde(&cargo.test_timeout)?;
-        for extra in ["Cargo.lock", ".cargo/config.toml", ".cargo/config"] {
-            let path = graph.workspace_root.join(extra);
-            if let Ok(bytes) = fs::read(&path) {
-                builder.str(extra).bytes(&bytes);
-            }
-        }
-        for root in &roots {
-            let walker = WalkDir::new(root)
-                .sort_by_file_name()
-                .into_iter()
-                .filter_entry(|entry| {
-                    let hidden =
-                        entry.depth() > 0 && entry.file_name().to_string_lossy().starts_with('.');
-                    !hidden && !entry.path().starts_with(&graph.target_dir)
-                });
-            for entry in walker {
-                let entry = entry?;
-                if !entry.file_type().is_file() {
-                    continue;
-                }
-                let bytes = fs::read(entry.path()).map_err(|source| SourceHashError::Read {
-                    path: entry.path().to_owned(),
-                    source,
-                })?;
-                builder.str(&entry.path().to_string_lossy()).bytes(&bytes);
-            }
+        add_cargo_files(&mut builder, &graph);
+        for path in source_files(&graph)? {
+            let bytes = fs::read(&path).map_err(|source| SourceHashError::Read {
+                path: path.clone(),
+                source,
+            })?;
+            builder.str(&path.to_string_lossy()).bytes(&bytes);
         }
         Ok(Outcome::Known(SourceHash(builder.finish())))
     }
+}
+
+/// Adds the lock file and the Cargo configuration of the workspace.
+pub(crate) fn add_cargo_files(builder: &mut FingerprintBuilder, graph: &BuildGraph) {
+    for extra in ["Cargo.lock", ".cargo/config.toml", ".cargo/config"] {
+        if let Ok(bytes) = fs::read(graph.workspace_root.join(extra)) {
+            builder.str(extra).bytes(&bytes);
+        }
+    }
+}
+
+/// Lists the files of all workspace members, in a stable order. The list does
+/// not contain hidden files and the target directory.
+pub(crate) fn source_files(graph: &BuildGraph) -> Result<Vec<PathBuf>, walkdir::Error> {
+    let mut roots: Vec<Utf8PathBuf> = graph
+        .members()
+        .map(|member| member.manifest_dir.clone())
+        .collect();
+    roots.sort();
+    roots.dedup_by(|inner, outer| inner.starts_with(&*outer));
+
+    let mut files = Vec::new();
+    for root in &roots {
+        let walker = WalkDir::new(root)
+            .sort_by_file_name()
+            .into_iter()
+            .filter_entry(|entry| {
+                let hidden =
+                    entry.depth() > 0 && entry.file_name().to_string_lossy().starts_with('.');
+                !hidden && !entry.path().starts_with(&graph.target_dir)
+            });
+        for entry in walker {
+            let entry = entry?;
+            if entry.file_type().is_file() {
+                files.push(entry.into_path());
+            }
+        }
+    }
+    Ok(files)
 }

@@ -82,8 +82,8 @@ pub use check::{
 pub use cost::{Cost, CostTier};
 pub use cx::{BoxError, Config, Cx, Fact, Facts, GetError, Provider};
 pub use finding::{
-    CheckId, Finding, FindingId, PackageName, ParseFindingIdError, Soundness, Subject, TargetName,
-    TestId, TestName,
+    CheckId, Finding, FindingId, FunctionId, FunctionName, PackageName, ParseFindingIdError,
+    Soundness, SourcePath, Subject, TargetName, TestId, TestName,
 };
 pub use fingerprint::{Fingerprint, FingerprintBuilder};
 pub use outcome::{Outcome, Unknown};

@@ -144,55 +144,31 @@ impl Provider for InstrumentedTestsProvider {
         facts.progress("building the tests with coverage instrumentation");
         let mut rustflags = cargo.rustflags.clone();
         rustflags.extend(["-C".to_owned(), "instrument-coverage".to_owned()]);
-        let mut command = Command::new(&cargo.cargo);
+        let mut command = test_build_command(cargo, &cargo.manifest_path);
         command
-            .args([
-                "test",
-                "--workspace",
-                "--no-run",
-                "--message-format=json-render-diagnostics",
-                "--manifest-path",
-            ])
-            .arg(&cargo.manifest_path)
             .env("CARGO_TARGET_DIR", zermelo_dir.join("instrumented"))
             .env("CARGO_ENCODED_RUSTFLAGS", rustflags.join("\u{1f}"))
             .env("LLVM_PROFILE_FILE", &unused_profile)
-            .env_remove("RUSTFLAGS")
-            .stdout(Stdio::piped())
             .stderr(fs::File::create(&log_path)?);
-        let mut child = command.spawn().map_err(|source| CommandError::Spawn {
-            program: program_name(&command),
-            source,
-        })?;
-
-        let mut built = Vec::new();
-        if let Some(stdout) = child.stdout.take() {
-            for message in Message::parse_stream(BufReader::new(stdout)) {
-                if let Message::CompilerArtifact(artifact) = message?
-                    && let (true, Some(executable)) = (artifact.profile.test, artifact.executable)
-                {
-                    built.push((
-                        PackageKey::new(artifact.package_id.repr),
-                        artifact.target.name,
-                        executable,
-                    ));
-                }
-            }
-        }
-        if !child.wait()?.success() {
+        let Some(built) = build_tests(&mut command)? else {
             return Ok(Outcome::Unknown(
                 Unknown::new("the instrumented test build failed")
                     .with_hint(format!("See {log_path} for the compiler output.")),
             ));
-        }
+        };
 
         let mut binaries = Vec::new();
         let mut skipped = Vec::new();
-        for (key, target, executable) in built {
+        for BuiltTest {
+            key,
+            target,
+            executable,
+            ..
+        } in built
+        {
             let package = graph
                 .package(&key)
                 .ok_or_else(|| InstrumentedTestsError::UnknownPackage(key.clone()))?;
-            let target = TargetName::new(target);
             match list_tests(&executable, &package.manifest_dir, &unused_profile) {
                 Ok(tests) => binaries.push(TestBinary {
                     package: package.name.clone(),
@@ -211,6 +187,59 @@ impl Provider for InstrumentedTestsProvider {
         remove_unused_profiles(&zermelo_dir.join("logs"));
         Ok(Outcome::Known(InstrumentedTests { binaries, skipped }))
     }
+}
+
+/// One test executable from Cargo.
+pub struct BuiltTest {
+    pub key: PackageKey,
+    pub manifest_path: Utf8PathBuf,
+    pub target: TargetName,
+    pub executable: Utf8PathBuf,
+}
+
+/// Makes the command that builds all tests of a workspace. Use it with
+/// [`build_tests`].
+pub fn test_build_command(cargo: &CargoConfig, manifest_path: &Utf8Path) -> Command {
+    let mut command = Command::new(&cargo.cargo);
+    command
+        .args([
+            "test",
+            "--workspace",
+            "--no-run",
+            "--message-format=json-render-diagnostics",
+            "--manifest-path",
+        ])
+        .arg(manifest_path)
+        .env_remove("RUSTFLAGS")
+        .stdout(Stdio::piped());
+    command
+}
+
+/// Runs a command from [`test_build_command`]. Returns `None` if the build
+/// fails.
+pub fn build_tests(
+    command: &mut Command,
+) -> Result<Option<Vec<BuiltTest>>, InstrumentedTestsError> {
+    let mut child = command.spawn().map_err(|source| CommandError::Spawn {
+        program: program_name(command),
+        source,
+    })?;
+    let mut built = Vec::new();
+    if let Some(stdout) = child.stdout.take() {
+        for message in Message::parse_stream(BufReader::new(stdout)) {
+            if let Message::CompilerArtifact(artifact) = message?
+                && let (true, Some(executable)) = (artifact.profile.test, artifact.executable)
+            {
+                built.push(BuiltTest {
+                    key: PackageKey::new(artifact.package_id.repr),
+                    manifest_path: artifact.manifest_path,
+                    target: TargetName::new(artifact.target.name),
+                    executable,
+                });
+            }
+        }
+    }
+    Ok(child.wait()?.success().then_some(built))
 }
 
 fn list_tests(

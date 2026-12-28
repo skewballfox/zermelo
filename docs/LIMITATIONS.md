@@ -108,6 +108,50 @@ Each entry has:
   1. Compare the mutants that each test kills, instead of the regions that it runs.
   2. Use checked coverage: compare only the regions that flow into each test's assertions (dynamic slicing from the assertions).
 
+## Mutants
+
+### Each mutant needs a build
+
+- **Limit:** zermelo builds the tests one time for each mutant, and builds mutants one after another.
+- **Effect:** The first run at `--level deep` is slow. Its time grows with the number of functions that the tests run.
+- **Possible paths:**
+  1. Build one executable with all mutants, and select a mutant with an environment variable at run time. Mutants that do not compile must be found first.
+  2. Use several copies of the workspace, and build one mutant in each copy at the same time.
+
+### Only some functions get mutants
+
+- **Limit:** zermelo reads the source text to find functions and return types. It makes no mutant for:
+  - a function that is `const` or `unsafe`
+  - a function that a macro makes
+  - a return type without a known trivial value, such as `&T`, `impl Trait` and `Box<dyn Trait>`
+  - a file with a byte order mark or a `#!` line
+- **Effect:** `pseudo-tested-function` does not report these functions. A type without `Default` gives a mutant that does not compile, with the same effect.
+- **Possible paths:**
+  1. Take the functions and their types from the MIR driver.
+  2. Make values for more types, for example `Box::new(Default::default())`.
+
+### `pseudo-tested-function` is relative to a few trivial values
+
+- **Limit:** The check compares a function only with the replacements that it names in the finding. If the inputs of the tests give one of these values as the correct result, the mutant survives, although the tests check the result. A function can also have no effect that a test can see, for example a function that writes a log.
+- **Effect:** A finding can name a function that does not need another test.
+- **Possible paths:**
+  1. Try more values for each type.
+  2. Add an option or an attribute to exclude a function.
+
+### Code that runs in another process is not connected to a test
+
+- **Limit:** zermelo selects the tests for a mutant, and the cached results to use again, from the coverage of the test executable. If a test starts a different executable of the workspace, zermelo does not see the functions that this executable runs.
+- **Effect:** `pseudo-tested-function` can report a function that such a test checks. After a change to such a function, a cached result of a mutant can be out of date. `cargo zermelo cache clear` removes the cached results.
+- **Possible paths:**
+  1. Read the coverage maps of all executables that Cargo builds for the tests.
+
+### Mutants need all path dependencies inside the workspace directory
+
+- **Limit:** zermelo builds mutants in a copy of the workspace directory. A path dependency outside of this directory is not in the copy.
+- **Effect:** zermelo skips the checks that need mutants, and gives the reason in the report.
+- **Possible paths:**
+  1. Copy the outside packages also, and change the paths in the copied `Cargo.toml` files.
+
 ## MIR driver
 
 ### The driver needs a pinned nightly toolchain

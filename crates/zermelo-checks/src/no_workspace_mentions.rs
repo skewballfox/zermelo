@@ -166,7 +166,7 @@ mod tests {
         };
         let findings = no_workspace_mentions(&mir, &graph()).known().unwrap();
         assert_eq!(findings.len(), 1);
-        let Subject::Test { test } = &findings[0].subject;
+        let test = findings[0].subject.test().unwrap();
         assert_eq!(
             (test.target.as_str(), test.name.as_str()),
             ("my-tests", "trims")

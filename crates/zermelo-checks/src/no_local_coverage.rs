@@ -110,9 +110,7 @@ mod tests {
         let findings = no_local_coverage(&data);
         let names: Vec<_> = findings
             .iter()
-            .map(|finding| match &finding.subject {
-                Subject::Test { test } => test.name.as_str(),
-            })
+            .filter_map(|finding| Some(finding.subject.test()?.name.as_str()))
             .collect();
         assert_eq!(names, ["only_dependency"]);
         assert_eq!(
