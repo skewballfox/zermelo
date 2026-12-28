@@ -1,13 +1,17 @@
 //! The zermelo MIR driver.
 //!
-//! Cargo runs this program as `RUSTC_WORKSPACE_WRAPPER`. The first argument
-//! is the path of rustc. The other arguments are rustc arguments. The driver
-//! compiles the crate with the rustc in this binary. After analysis, it
-//! writes a `zermelo_mir::CrateFacts` file for the crate.
+//! Cargo runs this program as `RUSTC_WORKSPACE_WRAPPER` for workspace crates.
+//! The first argument is the path of rustc. The other arguments are rustc
+//! arguments. The driver compiles the crate with the rustc in this binary.
+//! After analysis, it writes a `zermelo_mir::CrateFacts` file for the crate.
+//!
+//! In the analysis build, this program is also the `RUSTC_WRAPPER`. See
+//! `stable_rustc`.
 
 #![feature(rustc_private)]
 
 extern crate rustc_driver;
+extern crate rustc_feature;
 extern crate rustc_hir;
 extern crate rustc_interface;
 extern crate rustc_middle;
@@ -17,13 +21,15 @@ mod facts;
 mod hazards;
 mod location;
 mod mentions;
+mod stable_rustc;
 mod workspace;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use rustc_driver::Compilation;
-use rustc_interface::interface::Compiler;
+use rustc_feature::UnstableFeatures;
+use rustc_interface::interface::{Compiler, Config};
 use rustc_middle::ty::TyCtxt;
 
 use crate::workspace::Workspace;
@@ -34,6 +40,14 @@ struct Analyzer {
 }
 
 impl rustc_driver::Callbacks for Analyzer {
+    /// Rejects unstable features, also when a build script of a workspace
+    /// crate removed `RUSTC_BOOTSTRAP`. See `stable_rustc`.
+    fn config(&mut self, config: &mut Config) {
+        if self.out_dir.is_some() {
+            config.opts.unstable_features = UnstableFeatures::Disallow;
+        }
+    }
+
     fn after_analysis(&mut self, _compiler: &Compiler, tcx: TyCtxt<'_>) -> Compilation {
         if let Some(out_dir) = &self.out_dir
             && let Some(facts) = facts::collect(tcx, self.workspace.as_ref())
@@ -47,9 +61,20 @@ impl rustc_driver::Callbacks for Analyzer {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().collect();
+    let program = args.remove(0);
+    let out_dir = std::env::var_os(zermelo_mir::env::OUT_DIR).map(PathBuf::from);
+    if out_dir.is_some() {
+        // Cargo runs `<wrapper> <workspace wrapper> <rustc> ..` for workspace
+        // crates, and `<wrapper> <rustc> ..` for all other crates.
+        if args.first() == Some(&program) {
+            args.remove(0);
+        } else {
+            return stable_rustc::run(&args);
+        }
+    }
     let mut analyzer = Analyzer {
-        out_dir: std::env::var_os(zermelo_mir::env::OUT_DIR).map(PathBuf::from),
+        out_dir,
         workspace: std::env::var(zermelo_mir::env::WORKSPACE_CRATES)
             .ok()
             .map(|list| Workspace::parse(&list)),

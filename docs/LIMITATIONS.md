@@ -143,7 +143,7 @@ Each entry has:
 
 ### Build scripts that detect nightly can change the code
 
-- **Limit:** zermelo runs the analysis build with `RUSTC_BOOTSTRAP=-1`, so feature probes (as in `autocfg`) fail as on stable. But crates that read the version text, such as `rustversion` and `version_check`, still see `nightly`.
+- **Limit:** zermelo runs the analysis build with `RUSTC_BOOTSTRAP=-1`, so feature probes (as in `autocfg`) fail as on stable. The driver sets the variable again for probes that remove it (as in `proc-macro2`), if they use `RUSTC_WRAPPER`. But crates that read the version text, such as `rustversion` and `version_check`, still see `nightly`.
 - **Effect:** A workspace crate that enables code for nightly only can look different to the driver than to the stable compiler. A finding about a test that uses such code could be wrong.
 - **Possible paths:**
   1. Find these crates among the build dependencies of workspace members, and lower the soundness of the check for those members.

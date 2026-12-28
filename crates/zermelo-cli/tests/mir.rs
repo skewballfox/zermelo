@@ -118,3 +118,28 @@ fn a_hazard_blocks_every_proof() {
             .contains("zermelo_fixture_hook")
     );
 }
+
+#[test]
+fn a_dependency_that_probes_for_nightly_does_not_break_the_analysis() {
+    if !toolchain_installed() {
+        eprintln!("skipped: {} is not installed", zermelo_mir_toolchain());
+        return;
+    }
+    let report = run_standard("nightly-probe");
+    assert_eq!(report["skipped"], Value::Array(Vec::new()));
+    assert_eq!(sound_tests(&report), ["tests::none_std_only"]);
+
+    let dependency = root().join("fixtures/nightly-probe/probe");
+    let profiles = std::fs::read_dir(dependency)
+        .unwrap()
+        .filter(|entry| {
+            let path = entry.as_ref().unwrap().path();
+            path.extension()
+                .is_some_and(|extension| extension == "profraw")
+        })
+        .count();
+    assert_eq!(
+        profiles, 0,
+        "the profile of the build script must not be in the source tree"
+    );
+}

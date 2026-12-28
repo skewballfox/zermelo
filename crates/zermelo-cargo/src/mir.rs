@@ -498,6 +498,10 @@ impl MirFacts {
 /// that the nightly compiler rejects unstable features as a stable compiler
 /// does. A stable cargo passes no `-Z` options, so this setting is safe.
 ///
+/// The driver is also the `RUSTC_WRAPPER`. It sets `RUSTC_BOOTSTRAP=-1` again
+/// when a build script removes it to look for a nightly compiler. Thus the
+/// build does not use another compiler wrapper, such as `sccache`.
+///
 /// ```no_run
 /// use zermelo_cargo::{CargoConfig, DriverSource, MirConfig, MirFactsProvider};
 /// use zermelo_core::{Config, Cx, Facts, MemoryCache};
@@ -589,6 +593,7 @@ impl Provider for MirFactsProvider {
             .arg(&cargo.manifest_path)
             .env("RUSTC", rustc)
             .env("RUSTC_WORKSPACE_WRAPPER", &driver.executable)
+            .env("RUSTC_WRAPPER", &driver.executable)
             .env(LIBRARY_PATH_VAR, library_path)
             .env("CARGO_TARGET_DIR", zermelo_dir.join("mir"))
             .env("CARGO_ENCODED_RUSTFLAGS", cargo.rustflags.join("\u{1f}"))
