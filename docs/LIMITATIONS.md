@@ -185,3 +185,11 @@ Each entry has:
 - **Effect:** The test is never reported, even when the included file is not workspace code.
 - **Possible paths:**
   1. Resolve the included path, and decide by whether the file is in a workspace member and is not a test fixture.
+
+### Editor support for the driver is heavy
+
+- **Limit:** The driver is outside the workspace, and it links the `rustc_*` crates through `rustc_private`. rust-analyzer does not load it by default. To resolve the `rustc_*` items, rust-analyzer needs `"rust-analyzer.rustc.source": "discover"`, which indexes the whole compiler source.
+- **Effect:** Without extra settings, the driver gets no editor support. With them, the first load is slow and uses several GB of memory. If both projects are open in one window, `zermelo-core` and `zermelo-mir` belong to two crate graphs, and their diagnostics can show two times.
+- **Possible paths:**
+  1. Make the code that touches the compiler as small as possible. Move the decisions (what counts as a mention, what counts as a hazard) into a normal crate that works on plain data, and test it on stable. Then the driver changes rarely, and most work happens with full editor support.
+  2. Move the driver to `rustc_public` when it is published on crates.io with semantic versions. Then rust-analyzer can resolve it as a normal dependency, and `rustc.source` is not necessary. Until then, `rustc_public` is also a `rustc_private` crate, and the move alone does not help the editor. Publication is a 2026–2027 Rust project goal ([rust-lang/goals#266](https://github.com/rust-lang/goals/issues/266)), with no release date. In `nightly-2026-12-16` it is `0.1.0-preview`. Also, its API covers MIR, types and items, but not HIR, typeck results or macro expansion data, which the mentions analysis uses. Its `rustc_internal` feature gives access to those, but that feature is outside the semantic versions. Thus the mentions analysis needs a MIR-based design, or new `rustc_public` APIs, before it can move.
