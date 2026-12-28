@@ -58,12 +58,13 @@ fn run_standard(fixture: &str) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
-fn sound_tests(report: &Value) -> Vec<String> {
+/// The names of the tests that `check` reports.
+fn reported_by(report: &Value, check: &str) -> Vec<String> {
     let mut names: Vec<String> = report["findings"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|finding| finding["check"] == "no-workspace-mentions")
+        .filter(|finding| finding["check"] == check)
         .map(|finding| {
             finding["subject"]["test"]["name"]
                 .as_str()
@@ -88,7 +89,7 @@ fn only_tests_without_workspace_mentions_are_proven() {
         "the MIR check must run"
     );
     assert_eq!(
-        sound_tests(&report),
+        reported_by(&report, "no-workspace-mentions"),
         [
             "tests::none_array_length",
             "tests::none_closure",
@@ -105,7 +106,10 @@ fn a_hazard_blocks_every_proof() {
         return;
     }
     let report = run_standard("hazard");
-    assert_eq!(sound_tests(&report), Vec::<String>::new());
+    assert_eq!(
+        reported_by(&report, "no-workspace-mentions"),
+        Vec::<String>::new()
+    );
     let skipped = report["skipped"].as_array().unwrap();
     let mir = skipped
         .iter()
@@ -120,6 +124,28 @@ fn a_hazard_blocks_every_proof() {
 }
 
 #[test]
+fn only_tests_that_cannot_fail_are_vacuous() {
+    if !toolchain_installed() {
+        eprintln!("skipped: {} is not installed", zermelo_mir_toolchain());
+        return;
+    }
+    let report = run_standard("vacuous");
+    assert_eq!(
+        reported_by(&report, "vacuous-test"),
+        [
+            "tests::vacuous_assert_true",
+            "tests::vacuous_assert_true_tail",
+            "tests::vacuous_comment",
+            "tests::vacuous_different_literals",
+            "tests::vacuous_empty",
+            "tests::vacuous_equal_literals",
+            "tests::vacuous_local_const",
+            "tests::vacuous_same_local"
+        ]
+    );
+}
+
+#[test]
 fn a_dependency_that_probes_for_nightly_does_not_break_the_analysis() {
     if !toolchain_installed() {
         eprintln!("skipped: {} is not installed", zermelo_mir_toolchain());
@@ -127,7 +153,10 @@ fn a_dependency_that_probes_for_nightly_does_not_break_the_analysis() {
     }
     let report = run_standard("nightly-probe");
     assert_eq!(report["skipped"], Value::Array(Vec::new()));
-    assert_eq!(sound_tests(&report), ["tests::none_std_only"]);
+    assert_eq!(
+        reported_by(&report, "no-workspace-mentions"),
+        ["tests::none_std_only"]
+    );
 
     let dependency = root().join("fixtures/nightly-probe/probe");
     let profiles = std::fs::read_dir(dependency)

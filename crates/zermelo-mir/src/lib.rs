@@ -14,7 +14,7 @@
 //!
 //! ```
 //! use zermelo_core::{PackageName, TestName};
-//! use zermelo_mir::{CrateFacts, CrateName, Location, TestFacts, Verdict};
+//! use zermelo_mir::{CrateFacts, CrateName, Location, TestFacts, Vacuity, Verdict};
 //!
 //! let facts = CrateFacts {
 //!     schema: zermelo_mir::SCHEMA,
@@ -28,6 +28,7 @@
 //!         name: TestName::new("tests::trims"),
 //!         location: Location::new("src/lib.rs", 40, 5),
 //!         verdict: Verdict::NoWorkspaceMentions,
+//!         vacuity: Vacuity::NotProven,
 //!     }],
 //! };
 //! assert!(facts.tests[0].verdict.is_no_workspace_mentions());
@@ -40,7 +41,7 @@ use zermelo_core::{PackageName, TestName};
 
 /// The version of the format. Increase it when you change a type in this
 /// crate.
-pub const SCHEMA: u32 = 1;
+pub const SCHEMA: u32 = 2;
 
 /// The nightly toolchain that the driver is built with. It must agree with
 /// `crates/zermelo-driver/rust-toolchain.toml`.
@@ -101,7 +102,7 @@ impl fmt::Display for CrateName {
 ///
 /// assert_eq!(Location::new("src/lib.rs", 3, 9).to_string(), "src/lib.rs:3:9");
 /// ```
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Location {
     /// The file, as rustc names it.
     pub file: String,
@@ -207,6 +208,54 @@ impl Verdict {
     }
 }
 
+/// Why a test cannot fail.
+///
+/// ```
+/// use zermelo_mir::VacuousReason;
+///
+/// assert_eq!(VacuousReason::EmptyBody.to_string(), "the test body is empty");
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VacuousReason {
+    /// The body has no statements.
+    EmptyBody,
+    /// The body has one or more assertions, and each assertion is always
+    /// true. An example is `assert!(true)`. The body can also have bindings
+    /// that run no code.
+    TrivialAssertions,
+}
+
+impl fmt::Display for VacuousReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            VacuousReason::EmptyBody => "the test body is empty",
+            VacuousReason::TrivialAssertions => "each assertion in the test is always true",
+        })
+    }
+}
+
+/// Tells if a test is vacuous. A vacuous test cannot fail, and it checks
+/// nothing.
+///
+/// ```
+/// use zermelo_mir::{Vacuity, VacuousReason};
+///
+/// let vacuity = Vacuity::Vacuous { reason: VacuousReason::EmptyBody };
+/// assert_ne!(vacuity, Vacuity::NotProven);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", tag = "kind")]
+pub enum Vacuity {
+    /// The driver proved that the test is vacuous.
+    Vacuous {
+        /// Why the test cannot fail.
+        reason: VacuousReason,
+    },
+    /// The driver has no proof. The test can be useful.
+    NotProven,
+}
+
 /// The analysis of one test function.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TestFacts {
@@ -214,8 +263,10 @@ pub struct TestFacts {
     pub name: TestName,
     /// The position of the test function.
     pub location: Location,
-    /// The result.
+    /// The result of the mention analysis.
     pub verdict: Verdict,
+    /// Tells if the test is vacuous.
+    pub vacuity: Vacuity,
 }
 
 /// The facts of one compiled crate.

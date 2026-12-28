@@ -10,18 +10,24 @@
 
 #![feature(rustc_private)]
 
+extern crate rustc_abi;
+extern crate rustc_ast;
+extern crate rustc_attr_ir;
 extern crate rustc_driver;
 extern crate rustc_feature;
 extern crate rustc_hir;
 extern crate rustc_interface;
+extern crate rustc_lexer;
 extern crate rustc_middle;
 extern crate rustc_span;
 
 mod facts;
+mod harness;
 mod hazards;
 mod location;
 mod mentions;
 mod stable_rustc;
+mod vacuity;
 mod workspace;
 
 use std::path::PathBuf;

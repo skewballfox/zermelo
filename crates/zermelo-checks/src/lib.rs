@@ -11,6 +11,7 @@
 //! | [`NoLocalCoverage`] | fast | heuristic | tests that run no library code of the workspace |
 //! | [`CoverageSubsumed`] | fast | heuristic | tests whose library coverage another test also has |
 //! | [`NoWorkspaceMentions`] | standard | sound | tests that no change to workspace code can affect |
+//! | [`VacuousTest`] | standard | sound | tests that cannot fail |
 //!
 //! # Example
 //!
@@ -28,12 +29,15 @@
 //! ```
 
 mod coverage_subsumed;
+mod mir_tests;
 mod no_local_coverage;
 mod no_workspace_mentions;
+mod vacuous_test;
 
 pub use coverage_subsumed::{CoverageSubsumed, coverage_subsumed};
 pub use no_local_coverage::{NoLocalCoverage, no_local_coverage};
 pub use no_workspace_mentions::{NoWorkspaceMentions, no_workspace_mentions};
+pub use vacuous_test::{VacuousTest, vacuous_test};
 use zermelo_cargo::PerTestCoverageProvider;
 use zermelo_core::{Check, Cx, Level, Outcome, Report, run_checks};
 
@@ -49,6 +53,7 @@ pub fn all() -> Vec<Box<dyn Check>> {
         Box::new(NoLocalCoverage),
         Box::new(CoverageSubsumed),
         Box::new(NoWorkspaceMentions),
+        Box::new(VacuousTest),
     ]
 }
 
@@ -80,10 +85,68 @@ pub fn analyze(cx: &mut Cx, level: Level) -> Report {
 #[cfg(test)]
 pub(crate) mod fixture {
     use zermelo_cargo::{
-        FileIndex, FileOwner, LineCol, PerTestCoverage, Region, RegionIndex, Scope, SourceFile,
-        Span, TestCoverage, TestRun, TestStatus,
+        BuildGraph, FileIndex, FileOwner, LineCol, Membership, PackageInfo, PackageKey,
+        PackageSource, PerTestCoverage, Region, RegionIndex, Scope, SourceFile, Span, TestCoverage,
+        TestRun, TestStatus,
     };
-    use zermelo_core::{PackageName, TargetName, TestId, TestName};
+    use zermelo_core::{Finding, PackageName, Subject, TargetName, TestId, TestName};
+    use zermelo_mir::{CrateFacts, CrateName, Hazard, Location, TestFacts, Vacuity, Verdict};
+
+    /// The package `demo` with the targets `demo` and `my-tests`.
+    pub fn graph() -> BuildGraph {
+        BuildGraph {
+            workspace_root: "/w".into(),
+            target_dir: "/w/target".into(),
+            packages: vec![PackageInfo {
+                key: PackageKey::new("demo"),
+                name: PackageName::new("demo"),
+                version: "0.1.0".parse().unwrap(),
+                manifest_dir: "/w".into(),
+                membership: Membership::Workspace,
+                source: PackageSource::Path,
+                targets: vec![TargetName::new("demo"), TargetName::new("my-tests")],
+            }],
+        }
+    }
+
+    pub fn crate_facts(
+        crate_name: &str,
+        hazards: Vec<Hazard>,
+        tests: Vec<TestFacts>,
+    ) -> CrateFacts {
+        CrateFacts {
+            schema: zermelo_mir::SCHEMA,
+            driver_version: "0.1.0".to_owned(),
+            rustc_version: "rustc nightly".to_owned(),
+            package: PackageName::new("demo"),
+            crate_name: CrateName::new(crate_name),
+            test_harness: true,
+            hazards,
+            tests,
+        }
+    }
+
+    /// A test that no MIR check reports.
+    pub fn test_facts(name: &str) -> TestFacts {
+        TestFacts {
+            name: TestName::new(name),
+            location: Location::new("src/lib.rs", 1, 1),
+            verdict: Verdict::Unknown {
+                reason: "not analyzed".to_owned(),
+            },
+            vacuity: Vacuity::NotProven,
+        }
+    }
+
+    /// The target and the name of each reported test.
+    pub fn reported(findings: &[Finding]) -> Vec<String> {
+        findings
+            .iter()
+            .map(|finding| match &finding.subject {
+                Subject::Test { test } => format!("{} {}", test.target, test.name),
+            })
+            .collect()
+    }
 
     /// Coverage with one region for each scope in `scopes`, and one test for
     /// each entry in `tests`: (name, status, covered region numbers).

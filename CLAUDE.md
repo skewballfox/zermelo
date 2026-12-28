@@ -14,7 +14,7 @@ zermelo measures code coverage for Rust workspaces. It also finds redundant test
 | `cargo-zermelo` (`crates/zermelo-cli`) | binary | The `cargo zermelo` command |
 | `zermelo-driver` | binary, **not** a workspace member | The rustc driver for the MIR analysis. Pinned nightly in its `rust-toolchain.toml`. |
 
-`fixtures/` contains sample projects for end-to-end runs. They are not workspace members. In `fixtures/mentions` and `fixtures/nightly-probe`, each test name starts with the verdict that the MIR driver must give: `none_`, `mentions_` or `unknown_`.
+`fixtures/` contains sample projects for end-to-end runs. They are not workspace members. In `fixtures/mentions` and `fixtures/nightly-probe`, each test name starts with the verdict that the MIR driver must give: `none_`, `mentions_` or `unknown_`. In `fixtures/vacuous`, the prefix is `vacuous_` (reported) or `useful_`.
 
 `docs/LIMITATIONS.md` lists what zermelo cannot do yet. When you add a limitation or find one, add an entry there: the limit, its effect, and possible paths to remove it. Do not list caching as a path; it is already part of the design. When you remove a limitation, delete its entry.
 

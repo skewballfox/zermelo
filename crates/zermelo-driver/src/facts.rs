@@ -10,8 +10,9 @@ use rustc_span::def_id::{LOCAL_CRATE, LocalDefId};
 use zermelo_core::{PackageName, TestName};
 use zermelo_mir::{CrateFacts, CrateName, TestFacts, Verdict};
 
+use crate::harness::HarnessAttrs;
 use crate::workspace::Workspace;
-use crate::{hazards, location, mentions};
+use crate::{hazards, location, mentions, vacuity};
 
 /// Collects the facts of the local crate. Returns `None` for build scripts.
 pub fn collect(tcx: TyCtxt<'_>, workspace: Option<&Workspace>) -> Option<CrateFacts> {
@@ -69,10 +70,12 @@ fn tests(tcx: TyCtxt<'_>, workspace: Option<&Workspace>) -> Vec<TestFacts> {
                     ),
                 },
             };
+            let attrs = HarnessAttrs::of(tcx, test_fn);
             TestFacts {
                 name: test_name(tcx, test_fn),
                 location: location::of(tcx, tcx.def_span(test_fn)),
                 verdict,
+                vacuity: vacuity::analyze(tcx, test_fn, &attrs),
             }
         })
         .collect();

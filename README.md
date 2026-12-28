@@ -5,6 +5,7 @@ zermelo measures the code coverage of a Rust workspace. It also finds tests that
 | Check | Level | Finds | Soundness |
 |---|---|---|---|
 | `no-workspace-mentions` | `standard` | tests that mention nothing from your workspace, so no change to your code can change their result | **proven** |
+| `vacuous-test` | `standard` | tests that cannot fail, such as an empty test or `assert!(true)` | **proven** |
 | `no-local-coverage` | `fast` | tests that run none of your library code | heuristic |
 | `coverage-subsumed` | `fast` | tests that run only code that another test already runs | heuristic |
 
@@ -71,7 +72,7 @@ cargo zermelo explain Z5ea4c13637
 
 | Option | Default | What it does |
 |---|---|---|
-| `--level fast\|standard\|deep` | `fast` | Sets how much work to do. `standard` adds the proven check. `deep` has no extra checks yet. |
+| `--level fast\|standard\|deep` | `fast` | Sets how much work to do. `standard` adds the checks that read compiler data. `deep` has no extra checks yet. |
 | `--format text\|json` | `text` | Sets the output format. |
 | `--fail-on sound\|exact\|heuristic\|never` | `sound` | Exits with status 1 if a finding is at least this strong. |
 | `--manifest-path <PATH>` | nearest `Cargo.toml` | Sets the workspace to check. |
@@ -103,6 +104,6 @@ The most important limits today:
 - Doc tests are not run.
 - Tests with a custom harness (`harness = false`) are skipped and listed in the report.
 - The test code and library code split uses file and module names, so it can be wrong.
-- The proven check makes no claim if a workspace crate has `#[no_mangle]`, `#[export_name]`, `#[used]` or `#[link_section]` items, or a `#[global_allocator]`.
+- `no-workspace-mentions` makes no claim if a workspace crate has `#[no_mangle]`, `#[export_name]`, `#[used]` or `#[link_section]` items, or a `#[global_allocator]`.
 
 [docs/LIMITATIONS.md](docs/LIMITATIONS.md) has the full list, with the effect of each limit and possible ways to remove it.

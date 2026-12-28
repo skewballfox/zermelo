@@ -194,6 +194,21 @@ Each entry has:
 - **Possible paths:**
   1. Resolve the included path, and decide by whether the file is in a workspace member and is not a test fixture.
 
+### `vacuous-test` knows only a few forms
+
+- **Limit:** It reports an empty body, and the assertions `assert!`, `assert_eq!` and `assert_ne!` on literals, on a `true` constant in the test itself, or on the same local variable two times. Compared values must have a built-in type: integers, `bool`, `char`, `str`, and references, tuples, arrays and slices of these. Tests with `#[should_panic]`, `#[ignore]` or a return value are not examined.
+- **Effect:** Some tests that cannot fail are not reported. Examples are `assert_eq!(x, x)` on a `String` or on a type from the workspace (its `Eq` impl can be wrong), `assert!(CONST)` on a constant outside of the test (a change to the constant makes the test fail), and `debug_assert!(true)`.
+- **Possible paths:**
+  1. Accept types from the standard library, and types whose `PartialEq` is derived.
+  2. Find constant conditions on MIR after constant propagation, and accept them if they depend on nothing from the workspace.
+
+### `vacuous-test` ignores tests with attributes or other macros in the body
+
+- **Limit:** If the source of a body contains `#` or a macro other than the assertions, the driver makes no claim. A `#[cfg(...)]` statement or a macro can expand to nothing on one platform and to a real check on another.
+- **Effect:** A vacuous test with, for example, `#[allow(...)]` or `println!` in its body is not reported.
+- **Possible paths:**
+  1. Read the `cfg` trace attributes that rustc keeps after expansion, and reject only bodies from which `cfg` removed code.
+
 ### Editor support for the driver is heavy
 
 - **Limit:** The driver is outside the workspace, and it links the `rustc_*` crates through `rustc_private`. rust-analyzer does not load it by default. To resolve the `rustc_*` items, rust-analyzer needs `"rust-analyzer.rustc.source": "discover"`, which indexes the whole compiler source.
