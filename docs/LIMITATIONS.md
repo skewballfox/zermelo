@@ -172,13 +172,12 @@ Each entry has:
   1. Also read the `rustc_test_marker` attribute, so that a change to one mechanism does not hide the tests.
   2. Add support for the conventions of common harness crates, such as `libtest-mimic`.
 
-### `no-workspace-mentions` does not see re-exports
+### Names that reach a test through workspace imports count as mentions
 
-- **Limit:** The driver looks at the item that a path resolves to. It does not look at the `use` declarations that lead to the item. If workspace code has `pub use dependency::answer;`, a call of `crate::answer()` in a test counts as a call of the dependency only.
-- **Effect:** The check is not sound for such a test. It reports the test as proven, but a change to the re-export can change the result of the test.
+- **Limit:** If a test uses `HashMap` through `use super::*;`, and the parent module has the `use std::collections::HashMap;`, the test counts as a test that mentions the workspace. Only private `use` declarations in the test module itself, or in the test body, are test code. The test module must have `#[cfg(test)]`, or be part of an integration test.
+- **Effect:** The test is not reported, although the `use` declaration in the parent module rarely changes. This is safe (no false positive), but the check misses real cases.
 - **Possible paths:**
-  1. For each name that a path starts from, find the `use` declarations that rustc resolved it through (the re-export chain). Treat a declaration outside of the test as a mention.
-  2. Until then, give the verdict `unknown` when a path has a workspace module as a segment, or when its first name comes from a glob import of a workspace module.
+  1. Report such a test with a weaker soundness, and name the `use` declaration in the evidence.
 
 ### `no-workspace-mentions` works on whole tests, not on single assertions
 

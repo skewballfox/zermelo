@@ -93,6 +93,8 @@ fn only_tests_without_workspace_mentions_are_proven() {
         [
             "tests::none_array_length",
             "tests::none_closure",
+            "tests::none_import_in_body",
+            "tests::none_import_in_test_module",
             "tests::none_should_panic",
             "tests::none_std_only"
         ]

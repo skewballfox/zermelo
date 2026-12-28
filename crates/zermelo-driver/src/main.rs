@@ -28,6 +28,7 @@ mod harness;
 mod hazards;
 mod location;
 mod mentions;
+mod routes;
 mod stable_rustc;
 mod vacuity;
 mod workspace;

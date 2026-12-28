@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use rustc_hir::def::DefKind;
 use rustc_middle::ty::TyCtxt;
+use rustc_span::Symbol;
 use rustc_span::def_id::{DefId, LocalDefId};
 
 /// The crate names of the workspace members.
@@ -18,6 +19,10 @@ impl Workspace {
             .map(str::to_owned)
             .collect();
         Self { crates }
+    }
+
+    pub fn contains(&self, crate_name: Symbol) -> bool {
+        self.crates.contains(crate_name.as_str())
     }
 }
 
@@ -53,11 +58,7 @@ impl<'a, 'tcx> Locality<'a, 'tcx> {
     /// Returns `true` if `def_id` comes from a workspace crate. Unlike
     /// [`Self::is_workspace`], test code counts too. Use this for macros.
     pub fn is_workspace_crate(&self, def_id: DefId) -> bool {
-        def_id.is_local()
-            || self
-                .workspace
-                .crates
-                .contains(self.tcx.crate_name(def_id.krate).as_str())
+        def_id.is_local() || self.workspace.contains(self.tcx.crate_name(def_id.krate))
     }
 
     /// Closures, inline constants and anonymous constants in the test body

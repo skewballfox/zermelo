@@ -11,6 +11,7 @@ use rustc_span::{Span, SyntaxContext, sym};
 use zermelo_mir::Verdict;
 
 use crate::location;
+use crate::routes::Routes;
 use crate::workspace::{Locality, Workspace};
 
 /// Runs the mention analysis on one test function.
@@ -24,6 +25,7 @@ pub fn analyze(tcx: TyCtxt<'_>, workspace: &Workspace, test_fn: LocalDefId) -> V
     let mut finder = MentionFinder {
         tcx,
         locality: Locality::new(tcx, workspace, test_fn),
+        routes: Routes::new(tcx, workspace, test_fn),
         typeck,
         seen_contexts: HashSet::new(),
         result: None,
@@ -36,6 +38,7 @@ pub fn analyze(tcx: TyCtxt<'_>, workspace: &Workspace, test_fn: LocalDefId) -> V
 struct MentionFinder<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
     locality: Locality<'a, 'tcx>,
+    routes: Routes<'a, 'tcx>,
     typeck: &'tcx TypeckResults<'tcx>,
     seen_contexts: HashSet<SyntaxContext>,
     result: Option<Verdict>,
@@ -58,6 +61,12 @@ impl<'tcx> MentionFinder<'_, 'tcx> {
     fn unknown(&mut self, reason: String) {
         if self.result.is_none() {
             self.result = Some(Verdict::Unknown { reason });
+        }
+    }
+
+    fn check_route(&mut self, route: Option<String>, span: Span) {
+        if let Some(route) = route {
+            self.mention(|| format!("{route}, on the way to another item"), span);
         }
     }
 
@@ -144,6 +153,9 @@ impl<'tcx> MentionFinder<'_, 'tcx> {
                 ));
                 return;
             }
+            if let ExpnKind::Macro(MacroKind::Bang, path) = expansion.kind {
+                self.check_route(self.routes.of_macro(path), expansion.call_site);
+            }
             if let Some(macro_def) = expansion.macro_def_id
                 && self.locality.is_workspace_crate(macro_def)
             {
@@ -209,6 +221,9 @@ impl<'tcx> Visitor<'tcx> for MentionFinder<'_, 'tcx> {
         }
         if let Some(def_id) = self.typeck.type_dependent_def_id(expr.hir_id) {
             self.check_def(def_id, expr.span);
+            if let Some(trait_id) = self.tcx.trait_of_assoc(def_id) {
+                self.check_route(self.routes.of_trait(expr.hir_id, trait_id), expr.span);
+            }
         }
         if let hir::ExprKind::Path(qpath) = &expr.kind {
             let res = self.typeck.qpath_res(qpath, expr.hir_id);
@@ -235,6 +250,7 @@ impl<'tcx> Visitor<'tcx> for MentionFinder<'_, 'tcx> {
         }
         self.check_span(path.span);
         self.check_res(path.res, path.span);
+        self.check_route(self.routes.of_path(path), path.span);
         intravisit::walk_path(self, path);
     }
 
@@ -243,6 +259,11 @@ impl<'tcx> Visitor<'tcx> for MentionFinder<'_, 'tcx> {
             return;
         }
         self.check_span(stmt.span);
+        if let hir::StmtKind::Item(id) = stmt.kind
+            && let hir::ItemKind::Use(tree) = self.tcx.hir_item(id).kind
+        {
+            self.check_route(self.routes.of_use(id.owner_id.def_id, &tree), stmt.span);
+        }
         intravisit::walk_stmt(self, stmt);
     }
 }

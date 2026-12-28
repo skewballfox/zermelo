@@ -48,8 +48,26 @@ pub fn helper() -> i32 {
     1
 }
 
+/// Re-exports of items from another crate. A change to one of them can change
+/// a test that uses it.
+pub use std::cmp::max as largest;
+pub use std::fmt::Write as TextWrite;
+pub use std::matches as is_match;
+
+use std::collections::BTreeSet;
+
+/// A module with a re-export.
+pub mod words {
+    pub use std::iter::repeat_n as copies;
+}
+
 #[cfg(test)]
 mod tests {
+    use std::cmp;
+    use std::collections::{BTreeMap, VecDeque as Queue};
+
+    use cmp::min;
+
     use super::*;
 
     fn local_helper() -> i32 {
@@ -134,6 +152,65 @@ mod tests {
             5
         }
         assert_eq!(inner(), 5);
+    }
+
+    #[test]
+    fn none_import_in_test_module() {
+        let mut map = BTreeMap::new();
+        map.insert(1, 2);
+        let queue: Queue<i32> = Queue::new();
+        assert_eq!(map.len() + queue.len(), min(1, 2));
+    }
+
+    #[test]
+    fn none_import_in_body() {
+        use std::io::Read as _;
+        let mut text = String::new();
+        "a".as_bytes().read_to_string(&mut text).unwrap();
+        assert_eq!(text, "a");
+    }
+
+    #[test]
+    fn mentions_reexport_by_path() {
+        assert_eq!(crate::largest(1, 2), 2);
+    }
+
+    #[test]
+    fn mentions_reexport_by_glob() {
+        assert_eq!(largest(1, 2), 2);
+    }
+
+    #[test]
+    fn mentions_reexport_import_in_body() {
+        use crate::largest as biggest;
+        assert_eq!(biggest(1, 2), 2);
+    }
+
+    #[test]
+    fn mentions_private_import_of_parent() {
+        assert_eq!(BTreeSet::<i32>::new().len(), 0);
+    }
+
+    #[test]
+    fn mentions_module_with_reexport() {
+        assert_eq!(words::copies(1, 3).count(), 3);
+    }
+
+    #[test]
+    fn mentions_reexported_trait() {
+        let mut text = String::new();
+        text.write_str("a").unwrap();
+        assert_eq!(text, "a");
+    }
+
+    #[test]
+    fn mentions_reexported_macro() {
+        assert!(is_match!(1, 1));
+    }
+
+    #[test]
+    fn mentions_reexported_macro_by_path() {
+        assert!(crate::is_match!(1, 1));
     }
 
     #[test]
