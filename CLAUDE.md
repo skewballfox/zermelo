@@ -54,6 +54,7 @@ To move the pin to a new nightly, change `crates/zermelo-driver/rust-toolchain.t
   - simple tenses, and common words with one meaning each (technical names are allowed)
 - Give every public item in those crates a doctest. Use `no_run` when the example starts cargo or LLVM tools.
 - Keep comments few and short. Prefer code that explains itself.
+- Give credit for ideas from published work. Name the authors and link the paper in the rustdoc of the item, and add an entry to `docs/REFERENCES.md`. Look up each reference at its source. Do not cite from memory.
 
 ## Types
 

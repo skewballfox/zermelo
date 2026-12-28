@@ -116,3 +116,7 @@ The most important limits today:
 - `no-workspace-mentions` makes no claim if a workspace crate has `#[no_mangle]`, `#[export_name]`, `#[used]` or `#[link_section]` items, or a `#[global_allocator]`.
 
 [docs/LIMITATIONS.md](docs/LIMITATIONS.md) has the full list, with the effect of each limit and possible ways to remove it.
+
+## References
+
+Some checks use ideas from published research. [docs/REFERENCES.md](docs/REFERENCES.md) names the papers and their authors, and tells you where zermelo is different.

@@ -18,6 +18,13 @@ use crate::kills::Kills;
 /// When two tests have the same coverage, the check reports only the test
 /// with the greater name. Thus the check never suggests that you remove both.
 ///
+/// # References
+///
+/// Harrold, Gupta and Soffa remove tests that meet no additional requirement in
+/// "[A Methodology for Controlling the Size of a Test Suite](https://doi.org/10.1145/152388.152391)".
+/// Koochakzadeh and Garousi report false positives of coverage data in
+/// "[A Tester-Assisted Methodology for Test Redundancy Detection](https://doi.org/10.1155/2010/932686)".
+///
 /// ```
 /// use zermelo_checks::CoverageSubsumed;
 /// use zermelo_core::{Check, Level};

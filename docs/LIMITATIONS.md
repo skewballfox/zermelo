@@ -105,7 +105,7 @@ Each entry has:
 - **Limit:** It compares the sets of library regions that tests run.
 - **Effect:** Two tests can run the same code with different values, or check different results. Both are useful, but one is reported. At `--level deep`, zermelo removes the finding if only this test detects a mutant.
 - **Possible paths:**
-  1. Use checked coverage: compare only the regions that flow into each test's assertions (dynamic slicing from the assertions).
+  1. Use [checked coverage](REFERENCES.md#checked-coverage): compare only the regions that flow into each test's assertions (dynamic slicing from the assertions).
 
 ## Mutants
 

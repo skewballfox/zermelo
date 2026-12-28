@@ -16,6 +16,13 @@ use zermelo_core::{
 /// tried. A finding is about missing checks. It does not say that a test is
 /// redundant.
 ///
+/// # References
+///
+/// Niedermayr, Juergens and Wagner introduced the term and the method in
+/// "[Will My Tests Tell Me If I Break This Code?](https://arxiv.org/abs/1611.07163)".
+/// Vera-Pérez, Danglot, Monperrus and Baudry continued this work in
+/// "[A Comprehensive Study of Pseudo-tested Methods](https://arxiv.org/abs/1807.05030)".
+///
 /// ```
 /// use zermelo_checks::PseudoTestedFunction;
 /// use zermelo_core::{Check, Level};

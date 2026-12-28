@@ -15,6 +15,14 @@ use crate::kills::Kills;
 /// The check is exact relative to the mutants that zermelo tried. A test can
 /// detect other errors.
 ///
+/// # References
+///
+/// Shi, Gyori, Gligoric, Zaytsev and Marinov use killed mutants to find
+/// redundant tests in
+/// "[Balancing Trade-Offs in Test-Suite Reduction](https://doi.org/10.1145/2635868.2635921)".
+/// They compare a test with all other tests together. This check compares it
+/// with one other test.
+///
 /// ```
 /// use zermelo_checks::MutationSubsumed;
 /// use zermelo_core::{Check, Level};

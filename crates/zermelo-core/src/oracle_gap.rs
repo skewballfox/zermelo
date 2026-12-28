@@ -56,6 +56,11 @@ pub struct EmptyGap;
 /// large gap shows code that tests run but do not check. The JSON form also
 /// contains the percentages and the gap.
 ///
+/// # References
+///
+/// Jain, Kalburgi, Le Goues and Groce introduced the oracle gap in
+/// "[Mind the Gap](https://arxiv.org/abs/2309.02395)".
+///
 /// ```
 /// use zermelo_core::{MutationScore, OracleGap, RegionCounts, SourcePath};
 ///
