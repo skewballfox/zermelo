@@ -17,6 +17,8 @@ A **proven** finding is always correct. An **exact** finding is correct for what
 
 At `--level deep`, zermelo removes a `coverage-subsumed` finding if the test is the only one that detects a broken function. The report lists each removed finding and the reason.
 
+At the same level, the report also shows the **oracle gap** of each file and function: the coverage percentage minus the percentage of broken versions that the tests detect. A large gap marks code that your tests run but do not check. The coverage counts regions, as in the coverage summary. The gap never fails a run.
+
 zermelo is at an early stage.
 
 ## Install
@@ -81,6 +83,7 @@ cargo zermelo explain Z5ea4c13637
 | `--level fast\|standard\|deep` | `fast` | Sets how much work to do. `standard` adds the checks that read compiler data. `deep` adds the checks that change your functions in a copy of the workspace and run the tests again. This can take a long time. |
 | `--format text\|json` | `text` | Sets the output format. |
 | `--fail-on sound\|exact\|heuristic\|never` | `sound` | Exits with status 1 if a finding is at least this strong. |
+| `--gap-rows <N>` | `10` | Sets how many files and functions the oracle gap list shows. `0` hides the list. JSON always has all rows. |
 | `--manifest-path <PATH>` | nearest `Cargo.toml` | Sets the workspace to check. |
 | `--jobs <N>`, `-j` | number of CPUs | Sets how many tests run at the same time. |
 | `--test-timeout <SECONDS>` | `300` | Stops a test that runs longer than this. |

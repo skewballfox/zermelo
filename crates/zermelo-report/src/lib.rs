@@ -12,19 +12,22 @@
 //!
 //! ```
 //! use zermelo_core::{Level, Report};
-//! use zermelo_report::{Format, write_report};
+//! use zermelo_report::{Format, GapRows, write_report};
 //!
 //! let report = Report::new(Level::Fast);
 //! let mut out = Vec::new();
-//! write_report(&mut out, &report, Format::Text).unwrap();
+//! write_report(&mut out, &report, Format::Text, GapRows::default()).unwrap();
 //! assert!(String::from_utf8(out).unwrap().contains("No findings."));
 //! ```
 
+use std::fmt::Display;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use zermelo_core::{CostTier, Finding, PlanEntry, RegionCounts, Report, Soundness};
+use zermelo_core::{
+    CostTier, Finding, OracleGap, OracleGaps, PlanEntry, RegionCounts, Report, Soundness,
+};
 
 /// The output format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +36,24 @@ pub enum Format {
     Text,
     /// JSON for a program to read.
     Json,
+}
+
+/// The maximum number of files, and of functions, in the list of oracle gaps
+/// in a text report. With 0, the report does not show the list. A JSON report
+/// always contains all rows.
+///
+/// ```
+/// use zermelo_report::GapRows;
+///
+/// assert_eq!(GapRows::default(), GapRows(10));
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GapRows(pub usize);
+
+impl Default for GapRows {
+    fn default() -> Self {
+        Self(10)
+    }
 }
 
 /// An error from this crate.
@@ -72,7 +93,8 @@ pub enum ReportFileError {
 /// Writes `report` to `out` in the format `format`.
 ///
 /// The text format shows the coverage summary first, then the findings from
-/// the strongest to the weakest, then the skipped and failed checks.
+/// the strongest to the weakest, then the skipped and failed checks. If the
+/// report has oracle gaps, the text shows up to `rows` files and functions.
 ///
 /// # Errors
 ///
@@ -81,10 +103,11 @@ pub fn write_report(
     out: &mut impl Write,
     report: &Report,
     format: Format,
+    rows: GapRows,
 ) -> Result<(), ReportError> {
     match format {
         Format::Json => write_json(out, report),
-        Format::Text => Ok(write_report_text(out, report)?),
+        Format::Text => Ok(write_report_text(out, report, rows)?),
     }
 }
 
@@ -94,7 +117,7 @@ fn write_json(out: &mut impl Write, value: &impl serde::Serialize) -> Result<(),
     Ok(())
 }
 
-fn write_report_text(out: &mut impl Write, report: &Report) -> io::Result<()> {
+fn write_report_text(out: &mut impl Write, report: &Report, rows: GapRows) -> io::Result<()> {
     if let Some(coverage) = &report.coverage {
         writeln!(
             out,
@@ -105,6 +128,10 @@ fn write_report_text(out: &mut impl Write, report: &Report) -> io::Result<()> {
         write_counts(out, "test code", coverage.test_code)?;
         write_counts(out, "dependencies", coverage.dependencies)?;
         writeln!(out)?;
+    }
+
+    if let Some(gaps) = &report.oracle_gaps {
+        write_gaps(out, gaps, rows)?;
     }
 
     if report.findings.is_empty() {
@@ -163,6 +190,48 @@ fn write_report_text(out: &mut impl Write, report: &Report) -> io::Result<()> {
         )?;
     }
     Ok(())
+}
+
+fn write_gaps(out: &mut impl Write, gaps: &OracleGaps, GapRows(rows): GapRows) -> io::Result<()> {
+    if rows == 0 || gaps.files().is_empty() {
+        return Ok(());
+    }
+    writeln!(
+        out,
+        "Oracle gap: code that tests run (coverage) but do not check (mutation score)"
+    )?;
+    writeln!(out, "     gap  coverage  score  mutants")?;
+    write_gap_rows(out, "files", gaps.files(), rows, ToString::to_string)?;
+    write_gap_rows(out, "functions", gaps.functions(), rows, |function| {
+        format!("{} {}", function.file, function.name)
+    })?;
+    writeln!(out)
+}
+
+fn write_gap_rows<T, D: Display>(
+    out: &mut impl Write,
+    label: &str,
+    gaps: &[OracleGap<T>],
+    rows: usize,
+    name: impl Fn(&T) -> D,
+) -> io::Result<()> {
+    writeln!(out, "  {label}")?;
+    for gap in gaps.iter().take(rows) {
+        let score = gap.score();
+        writeln!(
+            out,
+            "  {:>6.1}    {:>5.1}%  {:>4.0}%  {:>7}  {}",
+            gap.points(),
+            gap.coverage_percent(),
+            gap.score_percent(),
+            score.killed + score.survived,
+            name(gap.subject())
+        )?;
+    }
+    match gaps.len().saturating_sub(rows) {
+        0 => Ok(()),
+        hidden => writeln!(out, "    and {hidden} more"),
+    }
 }
 
 fn heading(soundness: Soundness) -> &'static str {

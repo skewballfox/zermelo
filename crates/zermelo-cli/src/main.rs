@@ -15,7 +15,7 @@ use zermelo_cargo::{
     MirDriverProvider,
 };
 use zermelo_core::{CacheStore, Config, Cx, Facts, FindingId, FsCache, Level, Outcome, Soundness};
-use zermelo_report::Format;
+use zermelo_report::{Format, GapRows};
 
 #[derive(Parser)]
 #[command(name = "cargo", bin_name = "cargo")]
@@ -83,6 +83,10 @@ struct RunArgs {
     /// Exit with status 1 if a finding has this soundness or a stronger one.
     #[arg(long, value_enum, default_value_t = FailOn::Sound)]
     fail_on: FailOn,
+    /// The maximum number of files, and of functions, in the oracle gap list
+    /// of a text report at `--level deep`. 0 hides the list.
+    #[arg(long, default_value_t = GapRows::default().0)]
+    gap_rows: usize,
 }
 
 #[derive(Args)]
@@ -183,7 +187,12 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let mut cx = context(cargo_config, &cli.common, &paths);
             let report = zermelo_checks::analyze(&mut cx, args.level.level.into());
             zermelo_report::save_report(paths.last_report.as_std_path(), &report)?;
-            zermelo_report::write_report(&mut stdout, &report, args.level.format.into())?;
+            zermelo_report::write_report(
+                &mut stdout,
+                &report,
+                args.level.format.into(),
+                GapRows(args.gap_rows),
+            )?;
             let failed = args
                 .fail_on
                 .minimum()

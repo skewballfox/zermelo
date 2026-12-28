@@ -40,6 +40,7 @@ mod mir_tests;
 mod mutation_subsumed;
 mod no_local_coverage;
 mod no_workspace_mentions;
+mod oracle_gaps;
 mod pseudo_tested_function;
 mod vacuous_test;
 
@@ -49,9 +50,10 @@ pub use kills_no_mutant::{KillsNoMutant, kills_no_mutant};
 pub use mutation_subsumed::{MutationSubsumed, mutation_subsumed};
 pub use no_local_coverage::{NoLocalCoverage, no_local_coverage};
 pub use no_workspace_mentions::{NoWorkspaceMentions, no_workspace_mentions};
+pub use oracle_gaps::oracle_gaps;
 pub use pseudo_tested_function::{PseudoTestedFunction, pseudo_tested_function};
 pub use vacuous_test::{VacuousTest, vacuous_test};
-use zermelo_cargo::{MutantResultsProvider, PerTestCoverageProvider};
+use zermelo_cargo::{BuildGraphProvider, MutantResultsProvider, PerTestCoverageProvider};
 use zermelo_core::{Check, Cx, Level, Outcome, Report, run_checks};
 
 /// Returns all checks, in the order of their level.
@@ -77,7 +79,8 @@ pub fn all() -> Vec<Box<dyn Check>> {
 /// Runs all checks at `level` and adds the coverage summary to the report.
 ///
 /// At [`Level::Deep`], the function also uses the mutant results to suppress
-/// wrong findings. See [`suppress_unique_kills`].
+/// wrong findings, and adds the oracle gaps to the report. See
+/// [`suppress_unique_kills`] and [`oracle_gaps`].
 ///
 /// The function does not stop at a failure. The report records failures and
 /// skipped checks.
@@ -108,6 +111,12 @@ pub fn analyze(cx: &mut Cx, level: Level) -> Report {
         && let Ok(Outcome::Known(results)) = cx.get::<MutantResultsProvider>(&())
     {
         suppress_unique_kills(&mut report, &results);
+        if let (Ok(Outcome::Known(graph)), Ok(Outcome::Known(coverage))) = (
+            cx.get::<BuildGraphProvider>(&()),
+            cx.get::<PerTestCoverageProvider>(&()),
+        ) {
+            report.oracle_gaps = Some(oracle_gaps(&graph, &coverage, &results));
+        }
     }
     report
 }

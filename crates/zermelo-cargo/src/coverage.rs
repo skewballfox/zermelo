@@ -261,9 +261,16 @@ impl PerTestCoverage {
             .filter(move |&index| self.region(index).scope == scope)
     }
 
-    /// Returns the coverage summary of all tests together.
+    /// Returns, for each region in [`Self::regions`], if a test ran it.
+    ///
+    /// ```
+    /// use zermelo_cargo::PerTestCoverage;
+    ///
+    /// let empty = PerTestCoverage { files: Vec::new(), regions: Vec::new(), tests: Vec::new(), skipped: Vec::new() };
+    /// assert!(empty.covered().is_empty());
+    /// ```
     #[must_use]
-    pub fn summary(&self) -> CoverageSummary {
+    pub fn covered(&self) -> Vec<bool> {
         let mut covered = vec![false; self.regions.len()];
         for run in &self.tests {
             if let TestCoverage::Measured(regions) = &run.coverage {
@@ -272,6 +279,12 @@ impl PerTestCoverage {
                 }
             }
         }
+        covered
+    }
+
+    /// Returns the coverage summary of all tests together.
+    #[must_use]
+    pub fn summary(&self) -> CoverageSummary {
         let mut summary = CoverageSummary {
             tests: count(self.tests.len()),
             failed_tests: count(
@@ -282,7 +295,7 @@ impl PerTestCoverage {
             ),
             ..CoverageSummary::default()
         };
-        for (region, &hit) in self.regions.iter().zip(&covered) {
+        for (region, hit) in self.regions.iter().zip(self.covered()) {
             let counts: &mut RegionCounts = match region.scope {
                 Scope::Library => &mut summary.local,
                 Scope::TestCode => &mut summary.test_code,

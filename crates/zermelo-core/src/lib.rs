@@ -72,6 +72,7 @@ mod cost;
 mod cx;
 mod finding;
 mod fingerprint;
+mod oracle_gap;
 mod outcome;
 mod report;
 
@@ -86,6 +87,7 @@ pub use finding::{
     Soundness, SourcePath, Subject, TargetName, TestId, TestName,
 };
 pub use fingerprint::{Fingerprint, FingerprintBuilder};
+pub use oracle_gap::{EmptyGap, MutationScore, OracleGap, OracleGaps};
 pub use outcome::{Outcome, Unknown};
 pub use report::{
     CheckFailure, CoverageSummary, RegionCounts, Report, SkippedCheck, SuppressedFinding,

@@ -145,6 +145,13 @@ Each entry has:
   1. Add mutants that change one operator or one branch.
   2. Compare the values that the tests give to each function.
 
+### The oracle gap covers only the mutants that zermelo tried
+
+- **Limit:** The mutation score counts one to three trivial replacements for each function that a test runs. The coverage counts all library regions of the file, also those of functions without mutants.
+- **Effect:** The score of a function is often 0%, 50% or 100%. A small gap does not show that the tests check all results. The gap can be negative. Files without a mutant that compiles are not in the list.
+- **Possible paths:**
+  1. Add mutants that change one operator or one branch.
+
 ### Code that runs in another process is not connected to a test
 
 - **Limit:** zermelo selects the tests for a mutant, and the cached results to use again, from the coverage of the test executable. If a test starts a different executable of the workspace, zermelo does not see the functions that this executable runs.

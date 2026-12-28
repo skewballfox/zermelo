@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{CheckId, Finding, FindingId, Level, Soundness, Unknown};
+use crate::{CheckId, Finding, FindingId, Level, OracleGaps, Soundness, Unknown};
 
 /// A check that did not run because a fact was unknown.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,6 +95,9 @@ pub struct Report {
     pub level: Level,
     /// The coverage summary, if the coverage is known.
     pub coverage: Option<CoverageSummary>,
+    /// The code that tests run but do not check, if mutants ran.
+    #[serde(default)]
+    pub oracle_gaps: Option<OracleGaps>,
     /// The findings, strongest first.
     pub findings: Vec<Finding>,
     /// Findings that a check made, but that another fact shows to be wrong.
@@ -114,6 +117,7 @@ impl Report {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             level,
             coverage: None,
+            oracle_gaps: None,
             findings: Vec::new(),
             suppressed: Vec::new(),
             skipped: Vec::new(),

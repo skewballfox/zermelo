@@ -95,3 +95,35 @@ fn tests_are_compared_by_the_mutants_that_they_kill() {
         ["tests::small_low"]
     );
 }
+
+#[test]
+fn files_with_unchecked_code_have_the_largest_gap() {
+    let Some(report) = run_deep("oracle-gap") else {
+        return;
+    };
+    let gaps = |kind: &str| -> Vec<(String, f64)> {
+        report["oracle_gaps"][kind]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                let subject = &row["subject"];
+                let name = subject["name"].as_str().or_else(|| subject.as_str());
+                (name.unwrap().to_owned(), row["gap"].as_f64().unwrap())
+            })
+            .collect()
+    };
+    let expected = |rows: &[(&str, f64)]| -> Vec<(String, f64)> {
+        rows.iter()
+            .map(|&(name, gap)| (name.to_owned(), gap))
+            .collect()
+    };
+    assert_eq!(
+        gaps("files"),
+        expected(&[("src/unchecked.rs", 100.0), ("src/checked.rs", 0.0)])
+    );
+    assert_eq!(
+        gaps("functions"),
+        expected(&[("triple", 100.0), ("double", 0.0)])
+    );
+}
