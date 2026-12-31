@@ -50,6 +50,7 @@ mod build_graph;
 mod config;
 mod coverage;
 mod functions;
+mod lab;
 mod llvm;
 mod mir;
 mod mutants;
@@ -64,7 +65,7 @@ pub use build_graph::{
     BuildGraph, BuildGraphError, BuildGraphProvider, FileOwner, Membership, PackageInfo,
     PackageKey, PackageSource, target_dir,
 };
-pub use config::{CargoConfig, LlvmOverrides, MissingConfig};
+pub use config::{CargoConfig, CoverageScope, LlvmOverrides, MissingConfig};
 pub use coverage::{
     CoverageError, FileIndex, LineCol, PerTestCoverage, PerTestCoverageProvider, Region,
     RegionIndex, Scope, SourceFile, Span, TestCoverage, TestRun, TestStatus,
@@ -81,6 +82,7 @@ pub use mutants::{
 pub use process::CommandError;
 pub use source::{SourceHash, SourceHashError, SourceHashProvider};
 pub use test_build::{
-    InstrumentedTests, InstrumentedTestsError, InstrumentedTestsProvider, SkippedTarget, TestBinary,
+    COVERAGE_WRAPPER_VAR, InstrumentedTests, InstrumentedTestsError, InstrumentedTestsProvider,
+    SkippedTarget, TestBinary, instrumented_rustc,
 };
 pub use toolchain::{LlvmVersion, TargetTriple, Toolchain, ToolchainError, ToolchainProvider};

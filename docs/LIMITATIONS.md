@@ -38,11 +38,10 @@ Each entry has:
 ### Each test reads the coverage map of the whole binary
 
 - **Limit:** For each test, `llvm-cov export` reads the coverage mapping of the entire test binary, dependencies included.
-- **Effect:** The time per test grows with the size of the dependency tree, so large workspaces are slow.
+- **Effect:** The time per test grows with the size of the dependency tree, so large workspaces are slow. `--coverage workspace` leaves out the dependencies, but the report then has no coverage of dependencies.
 - **Possible paths:**
   1. Read the coverage mapping (`__llvm_covmap` and `__llvm_covfun`) one time for each binary. For each test, read only the counter values from its profile, and join them with the mapping.
-  2. When no selected check needs dependency coverage, pass `-ignore-filename-regex` for dependency paths.
-  3. Group tests that share a binary, and run one `llvm-cov export` with many profiles if a future LLVM version supports per-profile output.
+  2. Group tests that share a binary, and run one `llvm-cov export` with many profiles if a future LLVM version supports per-profile output.
 
 ### Only default features are built
 
@@ -111,11 +110,11 @@ Each entry has:
 
 ### Each mutant needs a build
 
-- **Limit:** zermelo builds the tests one time for each mutant, and builds mutants one after another.
+- **Limit:** zermelo builds the tests one time for each mutant, and builds mutants one after another. It builds only the test targets that run the mutant. But it builds all targets if a workspace member has an example, or has a binary or a C library without an integration test that it can build.
 - **Effect:** The first run at `--level deep` is slow. Its time grows with the number of functions that the tests run.
 - **Possible paths:**
   1. Build one executable with all mutants, and select a mutant with an environment variable at run time. Mutants that do not compile must be found first.
-  2. Use several copies of the workspace, and build one mutant in each copy at the same time.
+  2. Use several copies of the workspace, and build one mutant in each copy at the same time. A test must not run in two copies at the same time, because it can use a fixed port or file. In a test with 24 small mutants, four copies were 1.8 times as fast as one.
 
 ### Only some functions get mutants
 

@@ -127,3 +127,22 @@ fn files_with_unchecked_code_have_the_largest_gap() {
         expected(&[("triple", 100.0), ("double", 0.0)])
     );
 }
+
+#[test]
+fn a_build_that_cargo_refuses_does_not_make_a_mutant_unviable() {
+    let Some(report) = run_deep("selection") else {
+        return;
+    };
+    let functions = report["oracle_gaps"]["functions"].as_array().unwrap();
+    let scores: Vec<(&str, &Value)> = functions
+        .iter()
+        .map(|row| {
+            let name = row["subject"]["name"].as_str().unwrap();
+            (name, &row["score"]["killed"])
+        })
+        .collect();
+    assert_eq!(
+        scores,
+        [("add", &Value::from(2)), ("add_three", &Value::from(2))]
+    );
+}

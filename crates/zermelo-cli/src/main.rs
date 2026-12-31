@@ -11,8 +11,8 @@ use anyhow::{Context, Result, bail};
 use camino::{Utf8Path, Utf8PathBuf};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use zermelo_cargo::{
-    CargoConfig, DriverSource, InstallPolicy, LIBRARY_PATH_VAR, LlvmOverrides, MirConfig,
-    MirDriverProvider,
+    COVERAGE_WRAPPER_VAR, CargoConfig, CoverageScope, DriverSource, InstallPolicy,
+    LIBRARY_PATH_VAR, LlvmOverrides, MirConfig, MirDriverProvider, instrumented_rustc,
 };
 use zermelo_core::{CacheStore, Config, Cx, Facts, FindingId, FsCache, Level, Outcome, Soundness};
 use zermelo_report::{Format, GapRows};
@@ -97,6 +97,10 @@ struct CommonArgs {
     /// The maximum number of tests that run at the same time.
     #[arg(long, short, global = true)]
     jobs: Option<NonZeroUsize>,
+    /// The crates to measure the coverage of. `workspace` is faster if the
+    /// workspace has large dependencies. The findings are the same.
+    #[arg(long, global = true, value_enum, default_value_t = CoverageArg::All)]
+    coverage: CoverageArg,
     /// The maximum time for one test, in seconds.
     #[arg(long, global = true, default_value_t = 300)]
     test_timeout: u64,
@@ -107,6 +111,14 @@ struct CommonArgs {
     /// need them are skipped. `CARGO_NET_OFFLINE=true` has the same effect.
     #[arg(long, global = true)]
     no_install: bool,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum CoverageArg {
+    /// The workspace and its dependencies.
+    All,
+    /// Only the workspace.
+    Workspace,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -166,11 +178,31 @@ struct Paths {
 }
 
 fn main() -> ExitCode {
+    if env::var_os(COVERAGE_WRAPPER_VAR).is_some() {
+        return wrap_rustc();
+    }
     let CargoCli::Zermelo(cli) = CargoCli::parse();
     match run(cli) {
         Ok(code) => code,
         Err(err) => {
             eprintln!("error: {err:#}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// Runs rustc for Cargo in a build with `--coverage workspace`.
+fn wrap_rustc() -> ExitCode {
+    let status = instrumented_rustc(env::args_os().skip(1)).map(|mut rustc| rustc.status());
+    match status {
+        Some(Ok(status)) if status.success() => ExitCode::SUCCESS,
+        Some(Ok(_)) => ExitCode::FAILURE,
+        Some(Err(err)) => {
+            eprintln!("error: cannot start rustc: {err}");
+            ExitCode::from(2)
+        }
+        None => {
+            eprintln!("error: {COVERAGE_WRAPPER_VAR} is set, but there is no rustc command");
             ExitCode::from(2)
         }
     }
@@ -311,6 +343,12 @@ fn cargo_config(args: &CommonArgs) -> Result<CargoConfig> {
     if let Some(jobs) = args.jobs {
         config.jobs = jobs;
     }
+    config.coverage = match args.coverage {
+        CoverageArg::All => CoverageScope::AllCrates,
+        CoverageArg::Workspace => CoverageScope::Workspace {
+            wrapper: env::current_exe().context("cannot find the zermelo executable")?,
+        },
+    };
     config.test_timeout = Duration::from_secs(args.test_timeout);
     Ok(config)
 }

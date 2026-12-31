@@ -36,6 +36,8 @@ pub struct CargoConfig {
     /// The maximum number of tests that run at the same time.
     #[serde(skip)]
     pub jobs: NonZeroUsize,
+    /// The crates whose coverage zermelo measures.
+    pub coverage: CoverageScope,
     /// The maximum time for one test. zermelo stops a test that runs longer.
     pub test_timeout: Duration,
 }
@@ -51,9 +53,31 @@ impl CargoConfig {
             rustflags: Vec::new(),
             llvm: LlvmOverrides::default(),
             jobs: std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN),
+            coverage: CoverageScope::AllCrates,
             test_timeout: Duration::from_secs(300),
         }
     }
+}
+
+/// The crates whose coverage zermelo measures.
+///
+/// ```
+/// use zermelo_cargo::{CargoConfig, CoverageScope};
+///
+/// assert_eq!(CargoConfig::new("Cargo.toml").coverage, CoverageScope::AllCrates);
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CoverageScope {
+    /// The workspace and all its dependencies.
+    AllCrates,
+    /// Only the workspace members. The tests and the LLVM tools are faster,
+    /// because they do not process the regions of the dependencies.
+    Workspace {
+        /// A program that calls [`crate::instrumented_rustc`]. Cargo runs it
+        /// as `RUSTC_WORKSPACE_WRAPPER`. It replaces a wrapper of the user.
+        wrapper: PathBuf,
+    },
 }
 
 /// Paths of LLVM tools. A path that is set replaces the automatic search for

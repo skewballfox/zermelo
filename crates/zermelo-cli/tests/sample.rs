@@ -16,12 +16,23 @@ fn subject_test(finding: &Value) -> String {
 
 #[test]
 fn sample_findings_match_its_redundant_tests() {
+    check_sample("all");
+}
+
+#[test]
+fn workspace_coverage_gives_the_same_findings() {
+    check_sample("workspace");
+}
+
+fn check_sample(coverage: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let manifest = root.join("fixtures/sample/Cargo.toml");
-    let target = std::env::temp_dir().join(format!("zermelo-sample-{}", std::process::id()));
+    let target =
+        std::env::temp_dir().join(format!("zermelo-sample-{coverage}-{}", std::process::id()));
 
     let output = Command::new(env!("CARGO_BIN_EXE_cargo-zermelo"))
-        .args(["zermelo", "--quiet", "--format", "json", "--manifest-path"])
+        .args(["zermelo", "--quiet", "--format", "json"])
+        .args(["--coverage", coverage, "--manifest-path"])
         .arg(&manifest)
         .env("CARGO_TARGET_DIR", &target)
         .output()

@@ -1,0 +1,13 @@
+[package]
+name = "adder"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+extra = []
+
+# Cargo skips this target in a full build, but refuses `--test shared`.
+[[test]]
+name = "shared"
+required-features = ["extra"]
