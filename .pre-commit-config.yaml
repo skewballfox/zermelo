@@ -19,7 +19,7 @@ repos:
         entry: cargo fmt --all --check
         language: system
         types: [rust]
-        exclude: ^(crates/zermelo-driver|fixtures)/
+        exclude: ^(crates/zermelo-driver|test_cases)/
         pass_filenames: false
 
       - id: cargo-clippy
@@ -48,6 +48,6 @@ repos:
         name: cargo test
         entry: cargo test --workspace
         language: system
-        files: ^(Cargo\.(toml|lock)|crates/|fixtures/)
+        files: ^(Cargo\.(toml|lock)|crates/|test_cases/)
         pass_filenames: false
         stages: [pre-push]

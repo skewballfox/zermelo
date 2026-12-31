@@ -86,6 +86,7 @@ cargo zermelo explain Z5ea4c13637
 | `--gap-rows <N>` | `10` | Sets how many files and functions the oracle gap list shows. `0` hides the list. JSON always has all rows. |
 | `--manifest-path <PATH>` | nearest `Cargo.toml` | Sets the workspace to check. |
 | `--jobs <N>`, `-j` | number of CPUs | Sets how many tests run at the same time. |
+| `--coverage all\|workspace` | `all` | Sets which crates zermelo measures. `workspace` leaves out the dependencies, which makes each test faster in a workspace with large dependencies. The findings are the same. It replaces your own `RUSTC_WORKSPACE_WRAPPER`, if you have one. |
 | `--test-timeout <SECONDS>` | `300` | Stops a test that runs longer than this. |
 | `--quiet`, `-q` | off | Hides progress messages. |
 | `--no-install` | off | Does not install the nightly toolchain or the driver. Checks that need them are skipped. `CARGO_NET_OFFLINE=true` has the same effect. |

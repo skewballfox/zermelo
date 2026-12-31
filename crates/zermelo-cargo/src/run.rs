@@ -34,6 +34,8 @@ pub fn test_command(
 pub fn run_with_timeout(command: &mut Command, timeout: Duration) -> io::Result<TestStatus> {
     let mut child = command.spawn()?;
     let deadline = Instant::now() + timeout;
+    // Most tests end in a few milliseconds, so the first pauses are short.
+    let mut pause = Duration::from_micros(250);
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(if status.success() {
@@ -47,7 +49,8 @@ pub fn run_with_timeout(command: &mut Command, timeout: Duration) -> io::Result<
             child.wait()?;
             return Ok(TestStatus::TimedOut);
         }
-        thread::sleep(Duration::from_millis(10));
+        thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_millis(10));
     }
 }
 

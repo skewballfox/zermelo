@@ -1,0 +1,12 @@
+[package]
+name = "caller"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Cargo skips the unit tests in a full build, but `--lib` builds them.
+[lib]
+test = false
+
+[dependencies]
+adder = { path = "../adder" }

@@ -1,4 +1,4 @@
-//! Runs `cargo zermelo --level deep` on the mutant fixtures.
+//! Runs `cargo zermelo --level deep` on the mutant test cases.
 //!
 //! The tests need the LLVM tools. Without them, they print a message and
 //! pass.
@@ -17,7 +17,7 @@ fn run_deep(fixture: &str) -> Option<Value> {
         .args(["zermelo", "--quiet", "--no-install", "--level", "deep"])
         .args(["--fail-on", "never", "--format", "json"])
         .args(["--test-timeout", "3", "--manifest-path"])
-        .arg(root.join("fixtures").join(fixture).join("Cargo.toml"))
+        .arg(root.join("test_cases").join(fixture).join("Cargo.toml"))
         .env("CARGO_TARGET_DIR", &target)
         .output()
         .unwrap();
@@ -125,5 +125,24 @@ fn files_with_unchecked_code_have_the_largest_gap() {
     assert_eq!(
         gaps("functions"),
         expected(&[("triple", 100.0), ("double", 0.0)])
+    );
+}
+
+#[test]
+fn a_build_that_cargo_refuses_does_not_make_a_mutant_unviable() {
+    let Some(report) = run_deep("selection") else {
+        return;
+    };
+    let functions = report["oracle_gaps"]["functions"].as_array().unwrap();
+    let scores: Vec<(&str, &Value)> = functions
+        .iter()
+        .map(|row| {
+            let name = row["subject"]["name"].as_str().unwrap();
+            (name, &row["score"]["killed"])
+        })
+        .collect();
+    assert_eq!(
+        scores,
+        [("add", &Value::from(2)), ("add_three", &Value::from(2))]
     );
 }

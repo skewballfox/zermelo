@@ -4,6 +4,8 @@ use std::fs;
 use std::io;
 use std::ops::ControlFlow;
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -17,8 +19,9 @@ use zermelo_core::{
 use crate::process::{CommandError, stdout_of};
 use crate::run::{for_each_parallel, run_with_timeout, test_command};
 use crate::{
-    BuildGraph, BuildGraphProvider, CargoConfig, FileOwner, InstrumentedTestsProvider, LlvmTools,
-    LlvmToolsProvider, MissingConfig, SkippedTarget, SourceHashProvider, TestBinary,
+    BuildGraph, BuildGraphProvider, CargoConfig, CoverageScope, FileOwner,
+    InstrumentedTestsProvider, LlvmTools, LlvmToolsProvider, MissingConfig, SkippedTarget,
+    SourceHashProvider, TestBinary,
 };
 
 /// The position of a source file in [`PerTestCoverage::files`].
@@ -398,6 +401,12 @@ impl Provider for PerTestCoverageProvider {
             Outcome::Known(tools) => builder.str(&tools.version.text),
             Outcome::Unknown(_) => builder.str("llvm-unknown"),
         };
+        match config.get::<CargoConfig>().ok_or(MissingConfig)?.coverage {
+            CoverageScope::AllCrates => {}
+            CoverageScope::Workspace { .. } => {
+                builder.str("workspace-coverage");
+            }
+        }
         Ok(builder.finish())
     }
 
@@ -425,7 +434,14 @@ impl Provider for PerTestCoverageProvider {
         let jobs: Vec<Job<'_>> = tests
             .binaries
             .iter()
-            .flat_map(|binary| binary.tests.iter().map(move |test| Job { binary, test }))
+            .flat_map(|binary| {
+                let mapped = Arc::new(AtomicBool::new(false));
+                binary.tests.iter().map(move |test| Job {
+                    binary,
+                    test,
+                    mapped: Arc::clone(&mapped),
+                })
+            })
             .collect();
         facts.progress(&format!(
             "running {} tests, up to {} at a time",
@@ -474,6 +490,8 @@ impl Provider for PerTestCoverageProvider {
 struct Job<'a> {
     binary: &'a TestBinary,
     test: &'a TestName,
+    /// Tells if a test of this binary gave its complete coverage map.
+    mapped: Arc<AtomicBool>,
 }
 
 struct JobOutcome {
@@ -526,10 +544,15 @@ impl Runner<'_> {
                 .arg(&merged)
                 .arg(&job.binary.executable),
         )?;
-        let export = serde_json::from_str(&json).map_err(|source| CoverageError::Export {
-            executable: job.binary.executable.clone(),
-            source,
-        })?;
+        let mut export: Export =
+            serde_json::from_str(&json).map_err(|source| CoverageError::Export {
+                executable: job.binary.executable.clone(),
+                source,
+            })?;
+        // All tests of a binary have the same map. One complete map is enough.
+        if job.mapped.swap(true, Ordering::Relaxed) {
+            export.keep_covered();
+        }
         let _ = fs::remove_dir_all(&dir);
         Ok(JobOutcome {
             status,
@@ -541,6 +564,18 @@ impl Runner<'_> {
 #[derive(Deserialize)]
 struct Export {
     data: Vec<ExportData>,
+}
+
+impl Export {
+    /// Removes all regions that the test did not run.
+    fn keep_covered(&mut self) {
+        for data in &mut self.data {
+            data.functions.retain_mut(|function| {
+                function.regions.retain(|region| region.count > 0);
+                !function.regions.is_empty()
+            });
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -612,10 +647,14 @@ impl<'de> Deserialize<'de> for RawRegion {
 struct Interner<'g> {
     graph: &'g BuildGraph,
     files: Vec<SourceFile>,
+    /// For each file, the scope of its functions that are not in a test module.
+    file_scopes: Vec<Scope>,
     file_ids: HashMap<String, FileIndex>,
     regions: Vec<Region>,
     region_ids: HashMap<(FileIndex, Span), RegionIndex>,
     function_files: Vec<FileIndex>,
+    /// For each symbol, if it is in a test module.
+    test_functions: HashMap<String, bool>,
     demangled: String,
 }
 
@@ -624,10 +663,12 @@ impl<'g> Interner<'g> {
         Self {
             graph,
             files: Vec::new(),
+            file_scopes: Vec::new(),
             file_ids: HashMap::new(),
             regions: Vec::new(),
             region_ids: HashMap::new(),
             function_files: Vec::new(),
+            test_functions: HashMap::new(),
             demangled: String::new(),
         }
     }
@@ -694,7 +735,9 @@ impl<'g> Interner<'g> {
             FileIndex(u32::try_from(self.files.len()).map_err(|_| CoverageError::TooManyRegions)?);
         let path = Utf8PathBuf::from(name);
         let owner = self.graph.owner(&path);
-        self.files.push(SourceFile { path, owner });
+        let source = SourceFile { path, owner };
+        self.file_scopes.push(self.file_scope(&source));
+        self.files.push(source);
         self.file_ids.insert(name.to_owned(), index);
         Ok(index)
     }
@@ -721,7 +764,13 @@ impl<'g> Interner<'g> {
     }
 
     fn scope(&self, file: FileIndex, test_function: bool) -> Scope {
-        let source = &self.files[file.0 as usize];
+        match self.file_scopes[file.0 as usize] {
+            Scope::Library if test_function => Scope::TestCode,
+            scope => scope,
+        }
+    }
+
+    fn file_scope(&self, source: &SourceFile) -> Scope {
         match &source.owner {
             FileOwner::Workspace(name) => {
                 let in_test_dir = self
@@ -733,7 +782,7 @@ impl<'g> Interner<'g> {
                     .is_some_and(|first| {
                         matches!(first.as_str(), "tests" | "benches" | "examples")
                     });
-                if in_test_dir || test_function {
+                if in_test_dir {
                     Scope::TestCode
                 } else {
                     Scope::Library
@@ -748,6 +797,15 @@ impl<'g> Interner<'g> {
     /// Returns `true` if the demangled path of the symbol has a `tests` or
     /// `test` module segment.
     fn is_test_function(&mut self, symbol: &str) -> bool {
+        if let Some(&known) = self.test_functions.get(symbol) {
+            return known;
+        }
+        let is_test = self.demangles_to_test_path(symbol);
+        self.test_functions.insert(symbol.to_owned(), is_test);
+        is_test
+    }
+
+    fn demangles_to_test_path(&mut self, symbol: &str) -> bool {
         let mangled = symbol.rsplit_once(':').map_or(symbol, |(_, tail)| tail);
         let Ok(demangled) = rustc_demangle::try_demangle(mangled) else {
             return false;

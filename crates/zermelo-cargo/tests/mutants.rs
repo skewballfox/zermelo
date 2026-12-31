@@ -1,4 +1,4 @@
-//! Runs the mutants of `fixtures/mutants`.
+//! Runs the mutants of `test_cases/mutants`.
 //!
 //! The test needs the LLVM tools. Without them, it prints a message and
 //! passes.
@@ -80,7 +80,7 @@ impl Drop for TempWorkspace {
 
 #[test]
 fn each_mutant_has_its_outcome_and_only_affected_mutants_run_again() {
-    let fixture = Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mutants");
+    let fixture = Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test_cases/mutants");
     let temp = Utf8PathBuf::from_path_buf(std::env::temp_dir()).unwrap();
     let workspace = TempWorkspace(temp.join(format!("zermelo-mutants-{}", std::process::id())));
     std::fs::create_dir_all(workspace.0.join("src")).unwrap();

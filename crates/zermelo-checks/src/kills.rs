@@ -10,6 +10,7 @@ type MutantIndex = usize;
 pub struct Kills<'a> {
     mutants: Vec<(&'a MutatedFunction, &'a Mutant)>,
     killed_by: BTreeMap<&'a TestId, BTreeSet<MutantIndex>>,
+    ran_with: BTreeMap<&'a TestId, Vec<MutantIndex>>,
 }
 
 impl<'a> Kills<'a> {
@@ -27,15 +28,21 @@ impl<'a> Kills<'a> {
             .filter(|(_, mutant)| mutant.outcome.is_viable())
             .collect();
         let mut killed_by: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+        let mut ran_with: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for (index, (_, mutant)) in mutants.iter().enumerate() {
             for test in &mutant.tests {
                 killed_by.entry(test).or_default();
+                ran_with.entry(test).or_default().push(index);
             }
             for test in mutant.outcome.killers() {
                 killed_by.entry(test).or_default().insert(index);
             }
         }
-        Self { mutants, killed_by }
+        Self {
+            mutants,
+            killed_by,
+            ran_with,
+        }
     }
 
     /// Returns each test that ran with a mutant, and the mutants that it
@@ -46,11 +53,7 @@ impl<'a> Kills<'a> {
 
     /// Returns the mutants that `test` ran with.
     pub fn ran_with(&self, test: &TestId) -> impl Iterator<Item = MutantIndex> {
-        self.mutants
-            .iter()
-            .enumerate()
-            .filter(move |(_, (_, mutant))| mutant.tests.contains(test))
-            .map(|(index, _)| index)
+        self.ran_with.get(test).into_iter().flatten().copied()
     }
 
     /// Returns the first mutant that `test` killed and no other test killed.

@@ -1,9 +1,11 @@
+use std::collections::HashSet;
+use std::ffi::OsString;
 use std::fs;
 use std::io::{self, BufReader};
 use std::process::{Command, Stdio};
 
 use camino::{Utf8Path, Utf8PathBuf};
-use cargo_metadata::Message;
+use cargo_metadata::{Message, Target, TargetKind};
 use serde::{Deserialize, Serialize};
 use zermelo_core::{
     Config, Cost, Fact, Facts, Fingerprint, GetError, Outcome, PackageName, Provider, TargetName,
@@ -11,7 +13,7 @@ use zermelo_core::{
 };
 
 use crate::process::{CommandError, program_name, stdout_of};
-use crate::{BuildGraphProvider, CargoConfig, MissingConfig, PackageKey};
+use crate::{BuildGraphProvider, CargoConfig, CoverageScope, MissingConfig, PackageKey};
 
 /// One test executable that the instrumented build made.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -88,6 +90,35 @@ pub enum InstrumentedTestsError {
     UnknownPackage(PackageKey),
 }
 
+const INSTRUMENT_COVERAGE: [&str; 2] = ["-C", "instrument-coverage"];
+
+/// The environment variable that is set when Cargo runs the wrapper program
+/// of [`CoverageScope::Workspace`].
+///
+/// ```
+/// assert!(std::env::var_os(zermelo_cargo::COVERAGE_WRAPPER_VAR).is_none());
+/// ```
+pub const COVERAGE_WRAPPER_VAR: &str = "ZERMELO_COVERAGE_WRAPPER";
+
+/// Makes the rustc command for the wrapper program of
+/// [`CoverageScope::Workspace`]. `args` are the arguments of the wrapper,
+/// without its own name. The command adds the coverage flag.
+///
+/// Returns `None` if `args` is empty.
+///
+/// ```
+/// let args = ["rustc", "--crate-name", "demo"].map(Into::into);
+/// let command = zermelo_cargo::instrumented_rustc(args).unwrap();
+/// assert_eq!(command.get_program(), "rustc");
+/// assert_eq!(command.get_args().last().unwrap(), "instrument-coverage");
+/// ```
+pub fn instrumented_rustc(args: impl IntoIterator<Item = OsString>) -> Option<Command> {
+    let mut args = args.into_iter();
+    let mut command = Command::new(args.next()?);
+    command.args(args).args(INSTRUMENT_COVERAGE);
+    Some(command)
+}
+
 /// Builds the test executables of the workspace with
 /// `-C instrument-coverage`, and lists their tests.
 ///
@@ -143,8 +174,17 @@ impl Provider for InstrumentedTestsProvider {
 
         facts.progress("building the tests with coverage instrumentation");
         let mut rustflags = cargo.rustflags.clone();
-        rustflags.extend(["-C".to_owned(), "instrument-coverage".to_owned()]);
         let mut command = test_build_command(cargo, &cargo.manifest_path);
+        match &cargo.coverage {
+            CoverageScope::AllCrates => {
+                rustflags.extend(INSTRUMENT_COVERAGE.map(str::to_owned));
+            }
+            CoverageScope::Workspace { wrapper } => {
+                command
+                    .env("RUSTC_WORKSPACE_WRAPPER", wrapper)
+                    .env(COVERAGE_WRAPPER_VAR, "1");
+            }
+        }
         command
             .env("CARGO_TARGET_DIR", zermelo_dir.join("instrumented"))
             .env("CARGO_ENCODED_RUSTFLAGS", rustflags.join("\u{1f}"))
@@ -164,7 +204,7 @@ impl Provider for InstrumentedTestsProvider {
             target,
             executable,
             ..
-        } in built
+        } in built.tests
         {
             let package = graph
                 .package(&key)
@@ -195,6 +235,79 @@ pub struct BuiltTest {
     pub manifest_path: Utf8PathBuf,
     pub target: TargetName,
     pub executable: Utf8PathBuf,
+    /// `None` if no filter builds the same executable.
+    pub filter: Option<TargetFilter>,
+}
+
+/// An option of `cargo test` that selects targets.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TargetFilter {
+    Lib,
+    Bin(TargetName),
+    Test(TargetName),
+    Bench(TargetName),
+}
+
+impl TargetFilter {
+    fn of(target: &Target) -> Option<Self> {
+        let name = || TargetName::new(target.name.clone());
+        match target.kind.first()? {
+            TargetKind::Bin => Some(Self::Bin(name())),
+            TargetKind::Test => Some(Self::Test(name())),
+            TargetKind::Bench => Some(Self::Bench(name())),
+            TargetKind::Lib
+            | TargetKind::RLib
+            | TargetKind::DyLib
+            | TargetKind::CDyLib
+            | TargetKind::StaticLib
+            | TargetKind::ProcMacro => Some(Self::Lib),
+            _ => None,
+        }
+    }
+
+    pub fn args(&self) -> impl Iterator<Item = &str> {
+        let (option, name) = match self {
+            Self::Lib => ("--lib", None),
+            Self::Bin(name) => ("--bin", Some(name)),
+            Self::Test(name) => ("--test", Some(name)),
+            Self::Bench(name) => ("--bench", Some(name)),
+        };
+        std::iter::once(option).chain(name.map(TargetName::as_str))
+    }
+}
+
+/// A file from a test build that is not a test, but that a test can use.
+pub struct Program {
+    pub manifest_path: Utf8PathBuf,
+    pub kind: ProgramKind,
+}
+
+#[derive(Clone, Copy)]
+pub enum ProgramKind {
+    Example,
+    /// A binary, or a library for other languages. Cargo builds it for the
+    /// integration tests of its package.
+    WithIntegrationTests,
+}
+
+impl ProgramKind {
+    fn of(target: &Target) -> Option<Self> {
+        target.kind.iter().find_map(|kind| match kind {
+            TargetKind::Example => Some(Self::Example),
+            TargetKind::Bin | TargetKind::DyLib | TargetKind::CDyLib | TargetKind::StaticLib => {
+                Some(Self::WithIntegrationTests)
+            }
+            _ => None,
+        })
+    }
+}
+
+/// The output of a test build.
+#[derive(Default)]
+pub struct Built {
+    pub tests: Vec<BuiltTest>,
+    /// The programs of all packages, dependencies included.
+    pub programs: Vec<Program>,
 }
 
 /// Makes the command that builds all tests of a workspace. Use it with
@@ -217,25 +330,34 @@ pub fn test_build_command(cargo: &CargoConfig, manifest_path: &Utf8Path) -> Comm
 
 /// Runs a command from [`test_build_command`]. Returns `None` if the build
 /// fails.
-pub fn build_tests(
-    command: &mut Command,
-) -> Result<Option<Vec<BuiltTest>>, InstrumentedTestsError> {
+pub fn build_tests(command: &mut Command) -> Result<Option<Built>, InstrumentedTestsError> {
     let mut child = command.spawn().map_err(|source| CommandError::Spawn {
         program: program_name(command),
         source,
     })?;
-    let mut built = Vec::new();
+    let mut built = Built::default();
     if let Some(stdout) = child.stdout.take() {
         for message in Message::parse_stream(BufReader::new(stdout)) {
-            if let Message::CompilerArtifact(artifact) = message?
-                && let (true, Some(executable)) = (artifact.profile.test, artifact.executable)
-            {
-                built.push(BuiltTest {
+            let Message::CompilerArtifact(artifact) = message? else {
+                continue;
+            };
+            match (artifact.profile.test, artifact.executable) {
+                (true, Some(executable)) => built.tests.push(BuiltTest {
                     key: PackageKey::new(artifact.package_id.repr),
                     manifest_path: artifact.manifest_path,
+                    filter: TargetFilter::of(&artifact.target),
                     target: TargetName::new(artifact.target.name),
                     executable,
-                });
+                }),
+                (true, None) => {}
+                (false, _) => {
+                    built
+                        .programs
+                        .extend(ProgramKind::of(&artifact.target).map(|kind| Program {
+                            manifest_path: artifact.manifest_path,
+                            kind,
+                        }));
+                }
             }
         }
     }
@@ -258,7 +380,7 @@ fn list_tests(
         }
         stdout_of(&mut command).map(|out| parse_test_list(&out))
     };
-    let ignored = list(true)?;
+    let ignored: HashSet<TestName> = list(true)?.into_iter().collect();
     Ok(list(false)?
         .into_iter()
         .filter(|name| !ignored.contains(name))

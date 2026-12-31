@@ -1,26 +1,23 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io;
-use std::ops::ControlFlow;
 use std::path::PathBuf;
-use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::{Deserialize, Serialize};
 use zermelo_core::{
     CacheError, Config, Cost, Fact, Facts, Fingerprint, FingerprintBuilder, FunctionId, GetError,
-    Outcome, PackageName, Provider, SourcePath, TargetName, TestId, Unknown, known,
+    Outcome, Provider, SourcePath, TestId, Unknown, known,
 };
 
 use crate::functions::{self, SourceFunction};
-use crate::run::{for_each_parallel, run_with_timeout, test_command};
+use crate::lab::{Baseline, Lab, ScheduledTest, TimedRun};
 use crate::source::{add_cargo_files, source_files};
-use crate::test_build::{build_tests, test_build_command};
 use crate::{
     BuildGraph, BuildGraphProvider, CargoConfig, FileOwner, InstrumentedTestsError, MissingConfig,
     PackageSource, PerTestCoverage, PerTestCoverageProvider, RegionIndex, Replacement, Scope,
-    SourceHashProvider, Span, TestStatus, ToolchainProvider, workspace_copy,
+    SourceHashProvider, Span, TestStatus, ToolchainProvider,
 };
 
 /// What the tests did with a mutant.
@@ -212,7 +209,7 @@ pub enum MutantError {
     },
 }
 
-fn io_error(path: impl Into<PathBuf>) -> impl FnOnce(io::Error) -> MutantError {
+pub(crate) fn io_error(path: impl Into<PathBuf>) -> impl FnOnce(io::Error) -> MutantError {
     move |source| MutantError::Io {
         path: path.into(),
         source,
@@ -224,8 +221,8 @@ fn io_error(path: impl Into<PathBuf>) -> impl FnOnce(io::Error) -> MutantError {
 ///
 /// The provider never changes the files of the workspace. It makes a copy in
 /// `<target>/zermelo/mutants`, and changes one function at a time there. For
-/// each mutant, it builds the tests and runs each test whose coverage
-/// includes the function. It ignores a test that fails without a mutant.
+/// each mutant, it builds the targets of the tests whose coverage includes the
+/// function, and runs these tests. The builds have no debug information. It ignores a test that fails without a mutant.
 ///
 /// The provider keeps the result of each mutant in the cache store. The key
 /// contains the function, the functions that its tests run, and all workspace
@@ -321,11 +318,15 @@ impl Provider for MutantResultsProvider {
                 .map(|(planned, _)| planned)
                 .collect();
             facts.progress("copying the workspace and building its tests for the mutants");
+            let tests: BTreeSet<&TestId> = todo
+                .iter()
+                .flat_map(|mutant| mutant.tests.iter().copied())
+                .collect();
             let mut lab = Lab::new(cargo, &graph)?;
-            let Some(baseline) = lab.baseline(&todo)? else {
+            let Some(baseline) = lab.baseline(&tests)? else {
                 return Ok(Outcome::Unknown(
                     Unknown::new("the test build in a copy of the workspace failed")
-                        .with_hint(format!("See {} for the compiler output.", lab.log)),
+                        .with_hint(format!("See {} for the compiler output.", lab.log())),
                 ));
             };
             let total = todo.len();
@@ -339,7 +340,7 @@ impl Provider for MutantResultsProvider {
                     "mutant {number} of {total}: {} returns {}",
                     planned.function.id.name, planned.replacement
                 ));
-                let mutant = lab.test(planned, &baseline)?;
+                let mutant = test_mutant(&mut lab, planned, &baseline, cargo.test_timeout)?;
                 facts
                     .cache_mut()
                     .store(CACHE_KIND, &planned.key, &serde_json::to_vec(&mutant)?)?;
@@ -600,246 +601,56 @@ fn plan<'a>(
         .collect()
 }
 
-/// One test executable in the copy of the workspace.
-struct Executable {
-    path: Utf8PathBuf,
-    manifest_dir: Utf8PathBuf,
-}
-
-/// The executables of each target. A library and a binary with the same name
-/// are two executables. libtest passes if a name is not in the executable, so
-/// zermelo runs the test in both.
-type Executables = HashMap<(PackageName, TargetName), Vec<Executable>>;
-
-/// The run time of each test that passes without a mutant.
-type Baseline = HashMap<TestId, Duration>;
-
-/// A copy of the workspace in which mutants are built and tested.
-struct Lab<'a> {
-    cargo: &'a CargoConfig,
-    graph: &'a BuildGraph,
-    root: Utf8PathBuf,
-    target_dir: Utf8PathBuf,
-    log: Utf8PathBuf,
-    /// The file with the current mutant, and its original text.
-    changed: Option<(Utf8PathBuf, String)>,
-}
-
 /// A test can be slower with a mutant than without it, also when it does not
 /// hang. The machine can also be busy.
 const TIMEOUT_FACTOR: u32 = 5;
 const TIMEOUT_MINIMUM: Duration = Duration::from_secs(10);
 
-impl<'a> Lab<'a> {
-    fn new(cargo: &'a CargoConfig, graph: &'a BuildGraph) -> Result<Self, MutantError> {
-        let zermelo_dir = graph.target_dir.join("zermelo");
-        let root = zermelo_dir.join("mutants").join("workspace");
-        workspace_copy::sync(&graph.workspace_root, &root, &graph.target_dir)
-            .map_err(io_error(&root))?;
-        let logs = zermelo_dir.join("logs");
-        fs::create_dir_all(&logs).map_err(io_error(&logs))?;
-        Ok(Self {
-            cargo,
-            graph,
-            root,
-            target_dir: zermelo_dir.join("mutants").join("target"),
-            log: logs.join("mutant-build.log"),
-            changed: None,
-        })
-    }
-
-    /// Runs the tests of all `mutants` without a mutant. Returns `None` if
-    /// the build fails.
-    fn baseline(&self, mutants: &[&PlannedMutant<'_>]) -> Result<Option<Baseline>, MutantError> {
-        let Some(executables) = self.build()? else {
-            return Ok(None);
-        };
-        let tests: Vec<&TestId> = mutants
-            .iter()
-            .flat_map(|mutant| mutant.tests.iter().copied())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        let limits = vec![self.cargo.test_timeout; tests.len()];
-        let runs = self.run(&executables, &tests, &limits)?;
-        Ok(Some(
-            tests
-                .into_iter()
-                .zip(runs)
-                .filter(|(_, run)| run.status == TestStatus::Passed)
-                .map(|(test, run)| (test.clone(), run.time))
-                .collect(),
-        ))
-    }
-
-    fn test(
-        &mut self,
-        mutant: &PlannedMutant<'_>,
-        baseline: &Baseline,
-    ) -> Result<Mutant, MutantError> {
-        let (tests, limits): (Vec<&TestId>, Vec<Duration>) = mutant
-            .tests
-            .iter()
-            .filter_map(|&test| {
-                let limit = (*baseline.get(test)? * TIMEOUT_FACTOR).max(TIMEOUT_MINIMUM);
-                Some((test, limit.min(self.cargo.test_timeout)))
+fn test_mutant(
+    lab: &mut Lab<'_>,
+    mutant: &PlannedMutant<'_>,
+    baseline: &Baseline,
+    test_timeout: Duration,
+) -> Result<Mutant, MutantError> {
+    let tests: Vec<ScheduledTest<'_>> = mutant
+        .tests
+        .iter()
+        .filter_map(|&id| {
+            let expected = baseline.time(id)?;
+            let limit = (expected * TIMEOUT_FACTOR).max(TIMEOUT_MINIMUM);
+            Some(ScheduledTest {
+                id,
+                expected,
+                limit: limit.min(test_timeout),
             })
-            .unzip();
-        let outcome = if tests.is_empty() {
-            // Without tests, the outcome has no meaning. The caller ignores it.
-            MutantOutcome::Survived
-        } else {
-            self.apply(mutant)?;
-            match self.build()? {
-                None => MutantOutcome::Unviable,
-                Some(executables) => outcome(&tests, &self.run(&executables, &tests, &limits)?),
-            }
-        };
-        Ok(Mutant {
-            replacement: mutant.replacement.clone(),
-            tests: tests.into_iter().cloned().collect(),
-            outcome,
         })
-    }
-
-    fn apply(&mut self, mutant: &PlannedMutant<'_>) -> Result<(), MutantError> {
-        self.restore()?;
-        let path = self.root.join(&mutant.file.path);
-        let mut text = mutant.file.text.clone();
-        text.replace_range(
+        .collect();
+    let outcome = if tests.is_empty() {
+        // Without tests, the outcome has no meaning. The caller ignores it.
+        MutantOutcome::Survived
+    } else {
+        lab.apply(
+            &mutant.file.path,
+            &mutant.file.text,
             mutant.function.source.body.clone(),
             &format!("{{ {} }}", mutant.replacement),
-        );
-        self.changed = Some((path.clone(), mutant.file.text.clone()));
-        fs::write(&path, text).map_err(io_error(&path))
-    }
-
-    /// Removes the current mutant.
-    fn restore(&mut self) -> Result<(), MutantError> {
-        match self.changed.take() {
-            Some((path, text)) => fs::write(&path, text).map_err(io_error(&path)),
-            None => Ok(()),
-        }
-    }
-
-    fn build(&self) -> Result<Option<Executables>, MutantError> {
-        let mut rustflags = self.cargo.rustflags.clone();
-        // A mutant can have unused variables. `#![deny(warnings)]` must not
-        // make it unviable.
-        rustflags.push("--cap-lints=allow".to_owned());
-        let log = fs::File::create(&self.log).map_err(io_error(&self.log))?;
-        let mut command: Command = test_build_command(self.cargo, &self.root.join("Cargo.toml"));
-        command
-            .env("CARGO_TARGET_DIR", &self.target_dir)
-            .env("CARGO_ENCODED_RUSTFLAGS", rustflags.join("\u{1f}"))
-            .stderr(log);
-        let Some(built) = build_tests(&mut command)? else {
-            return Ok(None);
-        };
-        let mut executables = Executables::new();
-        for test in built {
-            let Some(manifest_dir) = test.manifest_path.parent() else {
-                continue;
-            };
-            let Some(member) = self.graph.members().find(|member| {
-                member
-                    .manifest_dir
-                    .strip_prefix(&self.graph.workspace_root)
-                    .is_ok_and(|relative| self.is_member_dir(relative, manifest_dir))
-            }) else {
-                continue;
-            };
-            executables
-                .entry((member.name.clone(), test.target))
-                .or_default()
-                .push(Executable {
-                    path: test.executable,
-                    manifest_dir: manifest_dir.to_owned(),
-                });
-        }
-        Ok(Some(executables))
-    }
-
-    fn is_member_dir(&self, relative: &Utf8Path, manifest_dir: &Utf8Path) -> bool {
-        manifest_dir
-            .strip_prefix(&self.root)
-            .is_ok_and(|dir| dir == relative)
-    }
-
-    fn run(
-        &self,
-        executables: &Executables,
-        tests: &[&TestId],
-        limits: &[Duration],
-    ) -> Result<Vec<TimedRun>, MutantError> {
-        let mut runs: Vec<Option<TimedRun>> = tests.iter().map(|_| None).collect();
-        let mut first_error = None;
-        for_each_parallel(
-            self.cargo.jobs,
-            tests,
-            |index, test| run_test(executables, test, limits[index]),
-            |index, result| match result {
-                Ok(run) => {
-                    runs[index] = Some(run);
-                    ControlFlow::Continue(())
-                }
-                Err(err) => {
-                    first_error = Some(err);
-                    ControlFlow::Break(())
-                }
-            },
-        );
-        match first_error {
-            Some(err) => Err(err),
-            None => Ok(runs.into_iter().flatten().collect()),
-        }
-    }
-}
-
-struct TimedRun {
-    status: TestStatus,
-    time: Duration,
-}
-
-fn run_test(
-    executables: &Executables,
-    test: &TestId,
-    limit: Duration,
-) -> Result<TimedRun, MutantError> {
-    let start = Instant::now();
-    let candidates = executables
-        .get(&(test.package.clone(), test.target.clone()))
-        .map_or(&[][..], Vec::as_slice);
-    // A test without an executable cannot tell anything about a mutant.
-    let mut status = if candidates.is_empty() {
-        TestStatus::Failed
-    } else {
-        TestStatus::Passed
+        )?;
+        lab.test(&baseline.selection(&tests), &tests)?
+            .map_or(MutantOutcome::Unviable, |runs| outcome(&tests, &runs))
     };
-    for executable in candidates {
-        let mut command = test_command(
-            &executable.path,
-            &executable.manifest_dir,
-            &test.package,
-            &test.name,
-        );
-        status = run_with_timeout(&mut command, limit).map_err(io_error(&executable.path))?;
-        if status != TestStatus::Passed {
-            break;
-        }
-    }
-    Ok(TimedRun {
-        status,
-        time: start.elapsed(),
+    Ok(Mutant {
+        replacement: mutant.replacement.clone(),
+        tests: tests.iter().map(|test| test.id.clone()).collect(),
+        outcome,
     })
 }
 
-fn outcome(tests: &[&TestId], runs: &[TimedRun]) -> MutantOutcome {
+fn outcome(tests: &[ScheduledTest<'_>], runs: &[TimedRun]) -> MutantOutcome {
     let killers: Vec<TestId> = tests
         .iter()
         .zip(runs)
         .filter(|(_, run)| run.status != TestStatus::Passed)
-        .map(|(&test, _)| test.clone())
+        .map(|(test, _)| test.id.clone())
         .collect();
     if killers.is_empty() {
         MutantOutcome::Survived

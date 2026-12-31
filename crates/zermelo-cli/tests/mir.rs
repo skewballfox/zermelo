@@ -1,4 +1,4 @@
-//! Runs `cargo zermelo --level standard` on the MIR fixtures.
+//! Runs `cargo zermelo --level standard` on the MIR test cases.
 //!
 //! The tests need the pinned nightly toolchain. If it is not installed, they
 //! print a message and pass, so that `cargo test` never downloads it.
@@ -50,7 +50,7 @@ impl Drop for TargetDir {
 }
 
 fn run_standard_in(target: &TargetDir, fixture: &str) -> Value {
-    let manifest = root().join("fixtures").join(fixture).join("Cargo.toml");
+    let manifest = root().join("test_cases").join(fixture).join("Cargo.toml");
     let output = Command::new(env!("CARGO_BIN_EXE_cargo-zermelo"))
         .args([
             "zermelo",
@@ -190,7 +190,7 @@ fn a_dependency_that_probes_for_nightly_does_not_break_the_analysis() {
         ["tests::none_std_only"]
     );
 
-    let dependency = root().join("fixtures/nightly-probe/probe");
+    let dependency = root().join("test_cases/nightly-probe/probe");
     let profiles = std::fs::read_dir(dependency)
         .unwrap()
         .filter(|entry| {

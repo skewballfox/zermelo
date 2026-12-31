@@ -1,5 +1,4 @@
-use std::collections::BTreeMap;
-
+use std::collections::{BTreeMap, HashMap};
 use zermelo_cargo::{BuildGraph, MutantResults, MutatedFunction, PerTestCoverage, Region, Scope};
 use zermelo_core::{MutationScore, OracleGap, OracleGaps, RegionCounts, SourcePath};
 
@@ -27,22 +26,21 @@ pub fn oracle_gaps(
     for function in &results.functions {
         files.entry(&function.id.file).or_default().push(function);
     }
-    let covered = coverage.covered();
+    let mut library_regions: HashMap<&str, Vec<(&Region, bool)>> = HashMap::new();
+    for (region, hit) in coverage.regions.iter().zip(coverage.covered()) {
+        if region.scope == Scope::Library {
+            let path = coverage.file(region.file).path.as_str();
+            library_regions.entry(path).or_default().push((region, hit));
+        }
+    }
 
     let mut file_gaps = Vec::new();
     let mut function_gaps = Vec::new();
     for (path, functions) in files {
         let absolute = graph.workspace_root.join(path.as_str());
-        let regions: Vec<(&Region, bool)> = coverage
-            .regions
-            .iter()
-            .zip(&covered)
-            .filter(|(region, _)| {
-                region.scope == Scope::Library
-                    && coverage.files[region.file.get() as usize].path == absolute
-            })
-            .map(|(region, &hit)| (region, hit))
-            .collect();
+        let regions = library_regions
+            .get(absolute.as_str())
+            .map_or(&[][..], Vec::as_slice);
         file_gaps.extend(OracleGap::new(
             path.clone(),
             count(regions.iter().copied()),
