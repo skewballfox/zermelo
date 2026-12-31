@@ -5,8 +5,8 @@
 //! arguments. The driver compiles the crate with the rustc in this binary.
 //! After analysis, it writes a `zermelo_mir::CrateFacts` file for the crate.
 //!
-//! In the analysis build, this program is also the `RUSTC_WRAPPER`. See
-//! `stable_rustc`.
+//! In the analysis build, this program is also `RUSTC` and the
+//! `RUSTC_WRAPPER`. See `stable_rustc`.
 
 #![feature(rustc_private)]
 
@@ -85,13 +85,20 @@ fn main() -> ExitCode {
     }
     let out_dir = std::env::var_os(zermelo_mir::env::OUT_DIR).map(PathBuf::from);
     if out_dir.is_some() {
-        // Cargo runs `<wrapper> <workspace wrapper> <rustc> ..` for workspace
-        // crates, and `<wrapper> <rustc> ..` for all other crates.
-        if args.first() == Some(&program) {
-            args.remove(0);
-        } else {
-            return stable_rustc::run(&args);
+        let Ok(rustc) = std::env::var(zermelo_mir::env::RUSTC) else {
+            eprintln!("zermelo-driver: {} is not set", zermelo_mir::env::RUSTC);
+            return ExitCode::FAILURE;
+        };
+        // This program is `RUSTC` and both wrappers. Thus Cargo runs
+        // `<driver> <driver> <driver> ..` for workspace crates, and
+        // `<driver> <driver> ..` for all other crates. Build scripts can
+        // also run `<driver> ..`.
+        let names = args.iter().take_while(|arg| **arg == program).count();
+        args.drain(..names);
+        if names < 2 || stable_rustc::is_version_query(&args) {
+            return stable_rustc::run(&rustc, &args);
         }
+        args.insert(0, rustc);
     }
     let mut analyzer = Analyzer {
         out_dir,

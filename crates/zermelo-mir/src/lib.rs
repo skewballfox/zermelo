@@ -51,7 +51,7 @@ pub use identity::{
 /// The version of the format. Increase it when you change a type in this
 /// crate, or how zermelo and the driver use the environment variables and
 /// the facts files.
-pub const SCHEMA: u32 = 5;
+pub const SCHEMA: u32 = 6;
 
 /// The argument that makes the driver print [`SCHEMA`] and stop. zermelo uses
 /// it to find a driver that is too old.
@@ -69,6 +69,9 @@ pub mod env {
     /// The directory for the [`super::CrateFacts`] files. The name of a file
     /// is [`super::facts_file_name`].
     pub const OUT_DIR: &str = "ZERMELO_MIR_OUT";
+    /// The path of rustc. zermelo gives the driver as `RUSTC` to Cargo, and
+    /// the driver runs this program.
+    pub const RUSTC: &str = "ZERMELO_RUSTC";
     /// The crate names of all workspace members, separated by commas.
     pub const WORKSPACE_CRATES: &str = "ZERMELO_WORKSPACE_CRATES";
 }

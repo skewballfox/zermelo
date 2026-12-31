@@ -1,5 +1,6 @@
 //! Compiles a file that needs a nightly feature, without `RUSTC_BOOTSTRAP`.
 //! The build scripts of `proc-macro2`, `anyhow` and `thiserror` do the same.
+//! Also reads the version of rustc, as `version_check` and `rustc_version` do.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -24,7 +25,16 @@ fn main() {
         .arg(&file)
         .status()
         .unwrap();
-    if status.success() {
+    let versions = [&program[program.len() - 1..], &program[..]].map(|command| {
+        let output = Command::new(&command[0])
+            .args(&command[1..])
+            .args(["--verbose", "--version"])
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    });
+    assert!(versions.iter().all(|version| version.contains("release: 1.")));
+    if status.success() || versions.iter().any(|version| version.contains("nightly")) {
         println!("cargo::rustc-cfg=nightly");
     }
 }

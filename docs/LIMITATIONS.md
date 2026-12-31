@@ -198,13 +198,13 @@ Each entry has:
 - **Possible paths:**
   1. Store a fingerprint of the driver source next to the binary, and skip the check when they differ.
 
-### Build scripts that detect nightly can change the code
+### Build scripts see the version of the pinned toolchain
 
-- **Limit:** zermelo runs the analysis build with `RUSTC_BOOTSTRAP=-1`, so feature probes (as in `autocfg`) fail as on stable. The driver sets the variable again for probes that remove it (as in `proc-macro2`), if they use `RUSTC_WRAPPER`. But crates that read the version text, such as `rustversion` and `version_check`, still see `nightly`.
-- **Effect:** A workspace crate that enables code for nightly only can look different to the driver than to the stable compiler. A finding about a test that uses such code could be wrong.
+- **Limit:** In the analysis build, build scripts and crates such as `rustversion` see a stable compiler with the version number of the pinned nightly. This version can be newer than that of the project's compiler.
+- **Effect:** A workspace crate that enables code for a newer compiler can look different to the driver than to the project's compiler. A finding about a test that uses such code could be wrong.
 - **Possible paths:**
-  1. Find these crates among the build dependencies of workspace members, and lower the soundness of the check for those members.
-  2. Give build scripts a `RUSTC` wrapper that reports the matching stable version for `-vV`.
+  1. Report the version of the project's compiler. A build script can then disable code that the pinned nightly needs.
+  2. Find these crates among the build dependencies of workspace members, and lower the soundness of the check for those members.
 
 ### Code that runs before `main`, or replaces a global hook, blocks the check
 

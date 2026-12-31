@@ -509,8 +509,7 @@ impl MirFacts {
 ///
 /// The build runs `cargo check --workspace --tests` in
 /// `<target>/zermelo/mir`, so it does not change the normal build. It uses
-/// the cargo of [`CargoConfig`] with the rustc of the pinned toolchain, and
-/// the driver as `RUSTC_WORKSPACE_WRAPPER`. It sets `RUSTC_BOOTSTRAP=-1`, so
+/// the cargo of [`CargoConfig`] with the driver as `RUSTC_WORKSPACE_WRAPPER`. It sets `RUSTC_BOOTSTRAP=-1`, so
 /// that the nightly compiler rejects unstable features as a stable compiler
 /// does. A stable cargo passes no `-Z` options, so this setting is safe.
 ///
@@ -519,9 +518,11 @@ impl MirFacts {
 /// again if the driver or the list of workspace crates changed, or if a facts
 /// file is missing.
 ///
-/// The driver is also the `RUSTC_WRAPPER`. It sets `RUSTC_BOOTSTRAP=-1` again
-/// when a build script removes it to look for a nightly compiler. Thus the
-/// build does not use another compiler wrapper, such as `sccache`.
+/// The driver is also `RUSTC` and the `RUSTC_WRAPPER`. It runs the rustc of the
+/// pinned toolchain. It sets `RUSTC_BOOTSTRAP=-1` again when a build script
+/// removes it, and it removes `-nightly` from the version. Thus build scripts
+/// do not enable nightly features. The build does not use another compiler
+/// wrapper, such as `sccache`.
 ///
 /// ```no_run
 /// use zermelo_cargo::{CargoConfig, DriverSource, MirConfig, MirFactsProvider};
@@ -636,7 +637,8 @@ impl Provider for MirFactsProvider {
                 "--manifest-path",
             ])
             .arg(&cargo.manifest_path)
-            .env("RUSTC", rustc)
+            .env("RUSTC", &driver.executable)
+            .env(zermelo_mir::env::RUSTC, rustc)
             .env("RUSTC_WORKSPACE_WRAPPER", &driver.executable)
             .env("RUSTC_WRAPPER", &driver.executable)
             .env(LIBRARY_PATH_VAR, library_path)
