@@ -20,6 +20,27 @@ fn sample_findings_match_its_redundant_tests() {
 }
 
 #[test]
+fn a_test_build_that_fails_gives_exit_status_2() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let target = std::env::temp_dir().join(format!("zermelo-broken-{}", std::process::id()));
+    let output = Command::new(env!("CARGO_BIN_EXE_cargo-zermelo"))
+        .args(["zermelo", "--quiet", "--format", "json", "--manifest-path"])
+        .arg(root.join("test_cases/broken/Cargo.toml"))
+        .env("CARGO_TARGET_DIR", &target)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&target);
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let unknown = &report["skipped"][0]["unknown"];
+    if unknown["cause"] == "not-available" {
+        eprintln!("skipped, probably no LLVM tools: {unknown}");
+        return;
+    }
+    assert_eq!(unknown["reason"], "the instrumented test build failed");
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
 fn workspace_coverage_gives_the_same_findings() {
     check_sample("workspace");
 }

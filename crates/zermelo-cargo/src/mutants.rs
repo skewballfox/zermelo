@@ -325,7 +325,7 @@ impl Provider for MutantResultsProvider {
             let mut lab = Lab::new(cargo, &graph)?;
             let Some(baseline) = lab.baseline(&tests)? else {
                 return Ok(Outcome::Unknown(
-                    Unknown::new("the test build in a copy of the workspace failed")
+                    Unknown::failure("the test build in a copy of the workspace failed")
                         .with_hint(format!("See {} for the compiler output.", lab.log())),
                 ));
             };

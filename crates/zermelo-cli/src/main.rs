@@ -229,10 +229,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 .fail_on
                 .minimum()
                 .is_some_and(|minimum| report.has_findings_at_least(minimum));
-            Ok(match (report.failures.is_empty(), failed) {
-                (false, _) => ExitCode::from(2),
-                (true, true) => ExitCode::from(1),
-                (true, false) => ExitCode::SUCCESS,
+            Ok(match (report.has_failures(), failed) {
+                (true, _) => ExitCode::from(2),
+                (false, true) => ExitCode::from(1),
+                (false, false) => ExitCode::SUCCESS,
             })
         }
         Command::Plan(args) => {

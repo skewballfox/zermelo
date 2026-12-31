@@ -192,7 +192,7 @@ impl Provider for InstrumentedTestsProvider {
             .stderr(fs::File::create(&log_path)?);
         let Some(built) = build_tests(&mut command)? else {
             return Ok(Outcome::Unknown(
-                Unknown::new("the instrumented test build failed")
+                Unknown::failure("the instrumented test build failed")
                     .with_hint(format!("See {log_path} for the compiler output.")),
             ));
         };

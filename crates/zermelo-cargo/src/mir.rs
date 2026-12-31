@@ -236,14 +236,14 @@ impl Provider for MirDriverProvider {
         ) {
             Ok(out) => out,
             Err(err) => {
-                return Ok(Outcome::Unknown(Unknown::new(format!(
+                return Ok(Outcome::Unknown(Unknown::failure(format!(
                     "the MIR driver does not start: {err}"
                 ))));
             }
         };
         if commit_hash(&driver_rustc) != commit_hash(&toolchain_rustc) {
             return Ok(Outcome::Unknown(
-                Unknown::new(format!(
+                Unknown::failure(format!(
                     "the MIR driver was built with a different compiler than {}",
                     mir.toolchain
                 ))
@@ -253,7 +253,7 @@ impl Provider for MirDriverProvider {
         let sysroot = match stdout_of(rustup_run(mir).args(["rustc", "--print", "sysroot"])) {
             Ok(out) => Utf8PathBuf::from(out.trim()),
             Err(err) => {
-                return Ok(Outcome::Unknown(Unknown::new(format!(
+                return Ok(Outcome::Unknown(Unknown::failure(format!(
                     "cannot find the sysroot of {}: {err}",
                     mir.toolchain
                 ))));
@@ -360,14 +360,14 @@ fn ensure_toolchain(facts: &Facts, mir: &MirConfig) -> Outcome<String> {
     }
     if let Err(err) = stdout_of(&mut install) {
         return Outcome::Unknown(
-            Unknown::new(format!("cannot install {}: {err}", mir.toolchain))
+            Unknown::failure(format!("cannot install {}: {err}", mir.toolchain))
                 .with_hint(install_hint),
         );
     }
     match toolchain_state(mir) {
         Ok(ToolchainState::Ready { rustc_version }) => Outcome::Known(rustc_version),
         _ => Outcome::Unknown(
-            Unknown::new(format!(
+            Unknown::failure(format!(
                 "{} is still not usable after installation",
                 mir.toolchain
             ))
@@ -439,7 +439,7 @@ fn ensure_driver(facts: &Facts, mir: &MirConfig) -> Result<Outcome<Utf8PathBuf>,
         })?;
     if !status.success() || !executable.is_file() {
         return Ok(Outcome::Unknown(
-            Unknown::new("the MIR driver build failed")
+            Unknown::failure("the MIR driver build failed")
                 .with_hint(format!("See {log_path} for the compiler output.")),
         ));
     }
@@ -610,7 +610,7 @@ impl Provider for MirFactsProvider {
         })?;
         if !status.success() {
             return Ok(Outcome::Unknown(
-                Unknown::new(format!("the analysis build with {} failed", mir.toolchain))
+                Unknown::failure(format!("the analysis build with {} failed", mir.toolchain))
                     .with_hint(format!("See {log_path} for the compiler output.")),
             ));
         }
@@ -634,7 +634,7 @@ fn read_facts(out_dir: &Utf8Path, toolchain: &str) -> Result<Outcome<MirFacts>, 
     let entries = match fs::read_dir(out_dir) {
         Ok(entries) => entries,
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            return Ok(Outcome::Unknown(Unknown::new(
+            return Ok(Outcome::Unknown(Unknown::failure(
                 "the MIR driver wrote no facts",
             )));
         }
@@ -659,7 +659,7 @@ fn read_facts(out_dir: &Utf8Path, toolchain: &str) -> Result<Outcome<MirFacts>, 
                 source,
             })?;
         if facts.schema != zermelo_mir::SCHEMA {
-            return Ok(Outcome::Unknown(Unknown::new(format!(
+            return Ok(Outcome::Unknown(Unknown::failure(format!(
                 "the MIR driver writes format {}, but zermelo reads format {}",
                 facts.schema,
                 zermelo_mir::SCHEMA

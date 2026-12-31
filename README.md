@@ -99,7 +99,9 @@ Exit statuses:
 
 - `0`: no findings at or above the `--fail-on` level
 - `1`: at least one finding at or above the `--fail-on` level
-- `2`: a check failed, or zermelo could not run
+- `2`: a check failed, zermelo skipped a check because a build or an installation failed, or zermelo could not run
+
+zermelo also skips a check if a tool that it needs is not installed. This does not change the exit status.
 
 To make later runs fast, cache `target/zermelo/cache` between CI runs. For `--level standard`, also cache `~/.rustup/toolchains/nightly-2026-12-16-*` and `~/.cargo/zermelo`, or run `cargo zermelo setup` in your CI image.
 
