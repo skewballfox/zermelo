@@ -41,10 +41,10 @@ enum Command {
     Run(RunArgs),
     /// Show which checks a run does and what they cost, without a run.
     Plan(LevelArgs),
-    /// Show the evidence for one finding of the last run.
     /// Install the nightly toolchain and the MIR driver now. Runs at
     /// `--level standard` and `deep` do this when needed.
     Setup,
+    /// Show the evidence for one finding of the last run.
     Explain {
         /// The finding ID, for example Z3f09a1c2b4.
         id: String,
