@@ -116,6 +116,7 @@ The most important limits today:
 - Doc tests are not run.
 - Tests with a custom harness (`harness = false`) are skipped and listed in the report.
 - The test code and library code split uses file and module names, so it can be wrong.
+- `no-workspace-mentions` does not see that a test opens a workspace file by its path, so such a finding can be wrong.
 - `no-workspace-mentions` makes no claim if a workspace crate has `#[no_mangle]`, `#[export_name]`, `#[used]` or `#[link_section]` items, or a `#[global_allocator]`.
 
 [docs/LIMITATIONS.md](docs/LIMITATIONS.md) has the full list, with the effect of each limit and possible ways to remove it.

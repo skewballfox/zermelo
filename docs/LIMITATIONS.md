@@ -243,12 +243,24 @@ Each entry has:
 - **Possible paths:**
   1. Compute a backward slice from each assertion on MIR (as flowistry does), and report assertions whose slice mentions no workspace code.
 
-### `include!` and its siblings make the result unknown
+### `include!`, `env!` and `Command` make the result unknown
 
-- **Limit:** If a test uses `include!`, `include_str!` or `include_bytes!`, the driver does not decide.
-- **Effect:** The test is never reported, even when the included file is not workspace code.
+- **Limit:** The driver does not decide about a test that uses one of these:
+  - `include!`, `include_str!` or `include_bytes!`
+  - `env!` or `option_env!`
+  - `std::process::Command`
+  - a dependency, in an integration test of a package with a binary
+- **Effect:** The test is never reported, even when the file or the program is not from the workspace.
 - **Possible paths:**
   1. Resolve the included path, and decide by whether the file is in a workspace member and is not a test fixture.
+  2. Accept `env!` for variables that do not name a file, such as `CARGO_PKG_NAME`.
+
+### `no-workspace-mentions` does not see files that a test reads at run time
+
+- **Limit:** The driver does not see that a test opens a workspace file by its path, or that a dependency starts a workspace binary for a unit test.
+- **Effect:** `no-workspace-mentions` can report such a test as proven, although a change to the file or to the binary can make it fail.
+- **Possible paths:**
+  1. Make no claim about a test that can reach `std::fs` or `std::process`. This needs the function bodies of the dependencies.
 
 ### `duplicate-test` is not sound
 

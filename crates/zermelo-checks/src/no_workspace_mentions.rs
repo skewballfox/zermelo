@@ -19,7 +19,8 @@ use crate::mir_tests::tests;
 /// The check is sound. It reads the compiler data of each test: paths,
 /// method and operator targets, the types and generic arguments of each
 /// expression and pattern, constants in types, and the macros that made
-/// the code. It makes no claim when a workspace crate can run code without
+/// the code. It makes no claim about a test that can run a workspace binary,
+/// for example through `env!("CARGO_BIN_EXE_demo")`. It also makes no claim when a workspace crate can run code without
 /// a call, for example through `#[no_mangle]` or `#[global_allocator]`.
 ///
 /// ```

@@ -341,3 +341,17 @@ fn findings_of_unchanged_crates_stay_and_those_of_removed_targets_go() {
     std::fs::remove_file(workspace.join("b/tests/removed.rs")).unwrap();
     assert_eq!(vacuous(), all[..2]);
 }
+
+#[test]
+fn tests_that_can_run_a_workspace_binary_are_not_proven() {
+    if !toolchain_installed() {
+        eprintln!("skipped: {} is not installed", zermelo_mir_toolchain());
+        return;
+    }
+    let report = run_standard("programs");
+    assert_eq!(report["skipped"], Value::Array(Vec::new()));
+    assert_eq!(
+        reported_by(&report, "no-workspace-mentions"),
+        ["none_concat", "none_std_only"]
+    );
+}

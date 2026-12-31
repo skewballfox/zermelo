@@ -24,6 +24,7 @@ pub fn analyze(tcx: TyCtxt<'_>, workspace: &Workspace, test_fn: LocalDefId) -> V
     }
     let mut finder = MentionFinder {
         tcx,
+        workspace,
         locality: Locality::new(tcx, workspace, test_fn),
         routes: Routes::new(tcx, workspace, test_fn),
         typeck,
@@ -37,6 +38,7 @@ pub fn analyze(tcx: TyCtxt<'_>, workspace: &Workspace, test_fn: LocalDefId) -> V
 
 struct MentionFinder<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
+    workspace: &'a Workspace,
     locality: Locality<'a, 'tcx>,
     routes: Routes<'a, 'tcx>,
     typeck: &'tcx TypeckResults<'tcx>,
@@ -77,6 +79,30 @@ impl<'tcx> MentionFinder<'_, 'tcx> {
                 || format!("{} {}", tcx.def_descr(def_id), tcx.def_path_str(def_id)),
                 span,
             );
+        } else if !def_id.is_local() {
+            self.check_process(def_id);
+        }
+    }
+
+    /// A test can run a binary of the workspace without a mention of its code.
+    fn check_process(&mut self, def_id: DefId) {
+        let crate_name = self.tcx.crate_name(def_id.krate);
+        let is_command = crate_name == sym::std
+            && self
+                .tcx
+                .opt_item_name(def_id)
+                .is_some_and(|name| name.as_str() == "Command");
+        if is_command {
+            self.unknown(
+                "the test uses `std::process::Command`, which can run a workspace binary"
+                    .to_owned(),
+            );
+        } else if self.workspace.has_binaries
+            && ![sym::std, sym::core, sym::alloc].contains(&crate_name)
+        {
+            self.unknown(format!(
+                "the test uses the crate `{crate_name}`, which can run a workspace binary"
+            ));
         }
     }
 
@@ -129,6 +155,34 @@ impl<'tcx> MentionFinder<'_, 'tcx> {
         }
     }
 
+    /// Returns why the verdict is unknown, if a built-in macro gives the test
+    /// the content or the path of a file.
+    fn file_macro(&self, macro_def: DefId, call_site: Span) -> Option<String> {
+        if ![sym::std, sym::core].contains(&self.tcx.crate_name(macro_def.krate)) {
+            return None;
+        }
+        let name = self.tcx.item_name(macro_def);
+        if [sym::include, sym::include_str, sym::include_bytes].contains(&name) {
+            Some(format!(
+                "the test uses `{name}!`, which can copy workspace files into it"
+            ))
+        } else if [sym::env, sym::option_env].contains(&name) {
+            Some(format!(
+                "the test uses `{name}!`, which can name a workspace file or binary"
+            ))
+        } else if name == sym::concat {
+            // The compiler expands the arguments of `concat!` without a trace.
+            let source = self.tcx.sess.source_map().span_to_snippet(call_site);
+            source
+                .map_or(true, |source| {
+                    ["env!", "include"].iter().any(|word| source.contains(word))
+                })
+                .then(|| "the test uses `concat!` with the name or content of a file".to_owned())
+        } else {
+            None
+        }
+    }
+
     fn check_args(&mut self, hir_id: hir::HirId, span: Span) {
         for arg in self.typeck.node_args(hir_id) {
             if let GenericArgKind::Type(ty) = arg.kind() {
@@ -138,19 +192,18 @@ impl<'tcx> MentionFinder<'_, 'tcx> {
     }
 
     /// Checks the macros that made `span`. A workspace macro is a mention.
-    /// `include!` and its siblings make the verdict unknown, because they
-    /// can copy workspace files into the test.
+    /// `include!`, `env!` and their siblings make the verdict unknown,
+    /// because they can copy workspace files into the test, or name them.
     fn check_span(&mut self, span: Span) {
         if !self.seen_contexts.insert(span.ctxt()) {
             return;
         }
         for expansion in span.macro_backtrace() {
-            if let ExpnKind::Macro(MacroKind::Bang, name) = expansion.kind
-                && [sym::include, sym::include_str, sym::include_bytes].contains(&name)
+            if let Some(reason) = expansion
+                .macro_def_id
+                .and_then(|macro_def| self.file_macro(macro_def, expansion.call_site))
             {
-                self.unknown(format!(
-                    "the test uses `{name}!`, which can copy workspace files into it"
-                ));
+                self.unknown(reason);
                 return;
             }
             if let ExpnKind::Macro(MacroKind::Bang, path) = expansion.kind {

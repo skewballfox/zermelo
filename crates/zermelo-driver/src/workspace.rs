@@ -5,9 +5,12 @@ use rustc_middle::ty::TyCtxt;
 use rustc_span::Symbol;
 use rustc_span::def_id::{DefId, LocalDefId};
 
-/// The crate names of the workspace members.
+/// The crate names of the workspace members, and what their tests can run.
 pub struct Workspace {
     crates: HashSet<String>,
+    /// `true` if Cargo compiles the current crate for tests that can run a
+    /// binary of the workspace.
+    pub has_binaries: bool,
 }
 
 impl Workspace {
@@ -18,7 +21,12 @@ impl Workspace {
             .filter(|name| !name.is_empty())
             .map(str::to_owned)
             .collect();
-        Self { crates }
+        let has_binaries = std::env::vars_os()
+            .any(|(name, _)| name.to_string_lossy().starts_with("CARGO_BIN_EXE_"));
+        Self {
+            crates,
+            has_binaries,
+        }
     }
 
     pub fn contains(&self, crate_name: Symbol) -> bool {

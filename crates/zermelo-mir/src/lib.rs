@@ -51,7 +51,7 @@ pub use identity::{
 /// The version of the format. Increase it when you change a type in this
 /// crate, or how zermelo and the driver use the environment variables and
 /// the facts files.
-pub const SCHEMA: u32 = 6;
+pub const SCHEMA: u32 = 7;
 
 /// The argument that makes the driver print [`SCHEMA`] and stop. zermelo uses
 /// it to find a driver that is too old.
