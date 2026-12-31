@@ -10,12 +10,30 @@ use serde_json::Value;
 
 /// Returns `None` if a tool for the mutants is missing.
 fn run_deep(fixture: &str) -> Option<Value> {
+    let report = run_deep_with(fixture, &[]);
+    let skip = report["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|skip| skip["check"] == "pseudo-tested-function");
+    if let Some(skip) = skip {
+        eprintln!("skipped, probably no LLVM tools: {skip}");
+        return None;
+    }
+    Some(report)
+}
+
+fn run_deep_with(fixture: &str, options: &[&str]) -> Value {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let target =
-        std::env::temp_dir().join(format!("zermelo-deep-{fixture}-{}", std::process::id()));
+    let target = std::env::temp_dir().join(format!(
+        "zermelo-deep-{fixture}-{}-{}",
+        options.concat(),
+        std::process::id()
+    ));
     let output = Command::new(env!("CARGO_BIN_EXE_cargo-zermelo"))
         .args(["zermelo", "--quiet", "--no-install", "--level", "deep"])
         .args(["--fail-on", "never", "--format", "json"])
+        .args(options)
         .args(["--test-timeout", "3", "--manifest-path"])
         .arg(root.join("test_cases").join(fixture).join("Cargo.toml"))
         .env("CARGO_TARGET_DIR", &target)
@@ -27,17 +45,7 @@ fn run_deep(fixture: &str) -> Option<Value> {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let skip = report["skipped"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|skip| skip["check"] == "pseudo-tested-function");
-    if let Some(skip) = skip {
-        eprintln!("skipped, probably no LLVM tools: {skip}");
-        return None;
-    }
-    Some(report)
+    serde_json::from_slice(&output.stdout).unwrap()
 }
 
 /// The names of the tests or functions in the findings of `check`.
@@ -144,5 +152,30 @@ fn a_build_that_cargo_refuses_does_not_make_a_mutant_unviable() {
     assert_eq!(
         scores,
         [("add", &Value::from(2)), ("add_three", &Value::from(2))]
+    );
+}
+
+#[test]
+fn a_part_of_the_tests_gives_no_claim_about_functions() {
+    let report = run_deep_with("mutants", &["--lib"]);
+    if report["coverage"].is_null() {
+        eprintln!("skipped, probably no LLVM tools");
+        return;
+    }
+    let skipped = report["skipped"].as_array().unwrap();
+    let skip = skipped
+        .iter()
+        .find(|skip| skip["check"] == "pseudo-tested-function")
+        .unwrap();
+    let reason = skip["unknown"]["reason"].as_str().unwrap();
+    assert!(
+        reason.starts_with("only a part of the tests ran"),
+        "{reason}"
+    );
+    assert!(report["oracle_gaps"].is_null());
+    assert!(
+        skipped
+            .iter()
+            .all(|skip| skip["check"] != "kills-no-mutant")
     );
 }

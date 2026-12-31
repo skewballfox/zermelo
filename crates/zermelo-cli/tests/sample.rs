@@ -114,3 +114,39 @@ fn check_sample(coverage: &str) {
     assert_eq!(coverage["tests"], 7, "the ignored test must not run");
     assert_eq!(coverage["local"]["covered"], coverage["local"]["total"]);
 }
+
+#[test]
+fn a_selection_runs_only_its_tests_and_has_its_own_cache_entry() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let target = std::env::temp_dir().join(format!("zermelo-select-{}", std::process::id()));
+    let run = |options: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_cargo-zermelo"))
+            .args(["zermelo", "--quiet", "--format", "json", "--manifest-path"])
+            .arg(root.join("test_cases/sample/Cargo.toml"))
+            .args(options)
+            .env("CARGO_TARGET_DIR", &target)
+            .output()
+            .unwrap();
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        (report, output.status.code())
+    };
+    let (all, _) = run(&[]);
+    if !all["skipped"].as_array().unwrap().is_empty() {
+        eprintln!("skipped, probably no LLVM tools");
+        let _ = std::fs::remove_dir_all(&target);
+        return;
+    }
+    let tests = |options: &[&str]| run(options).0["coverage"]["tests"].as_u64().unwrap();
+    let library = tests(&["--lib"]);
+    let integration = tests(&["-p", "sample", "--test", "integration"]);
+    assert_eq!(tests(&["--package", "sample"]), 7);
+    assert_eq!(library + integration, 7);
+    assert!(library > 0 && integration > 0);
+    let (unknown, status) = run(&["-p", "missing"]);
+    let _ = std::fs::remove_dir_all(&target);
+    assert_eq!(
+        unknown["skipped"][0]["unknown"]["reason"],
+        "the workspace has no package `missing`"
+    );
+    assert_eq!(status, Some(2));
+}

@@ -13,7 +13,10 @@ use zermelo_core::{
 };
 
 use crate::process::{CommandError, program_name, stdout_of};
-use crate::{BuildGraphProvider, CargoConfig, CoverageScope, MissingConfig, PackageKey};
+use crate::{
+    BuildGraphProvider, CargoConfig, CoverageScope, MissingConfig, PackageKey, TargetFilter,
+    TargetSelection,
+};
 
 /// One test executable that the instrumented build made.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -119,7 +122,7 @@ pub fn instrumented_rustc(args: impl IntoIterator<Item = OsString>) -> Option<Co
     Some(command)
 }
 
-/// Builds the test executables of the workspace with
+/// Builds the test executables that [`CargoConfig::tests`] selects with
 /// `-C instrument-coverage`, and lists their tests.
 ///
 /// The build uses the directory `<target>/zermelo/instrumented`. Thus it does
@@ -164,6 +167,15 @@ impl Provider for InstrumentedTestsProvider {
     ) -> Result<Outcome<InstrumentedTests>, Self::Error> {
         let cargo = config.get::<CargoConfig>().ok_or(MissingConfig)?;
         let graph = known!(facts.get::<BuildGraphProvider>(config, &())?);
+        // Cargo can also test a dependency, but zermelo cannot.
+        let mut packages = cargo.tests.packages.iter();
+        if let Some(package) =
+            packages.find(|package| !graph.members().any(|member| member.name == **package))
+        {
+            return Ok(Outcome::Unknown(Unknown::failure(format!(
+                "the workspace has no package `{package}`"
+            ))));
+        }
         let zermelo_dir = graph.target_dir.join("zermelo");
         let log_path = zermelo_dir.join("logs").join("test-build.log");
         fs::create_dir_all(zermelo_dir.join("logs"))?;
@@ -174,7 +186,7 @@ impl Provider for InstrumentedTestsProvider {
 
         facts.progress("building the tests with coverage instrumentation");
         let mut rustflags = cargo.rustflags.clone();
-        let mut command = test_build_command(cargo, &cargo.manifest_path);
+        let mut command = test_build_command(cargo, &cargo.manifest_path, &cargo.tests.targets);
         match &cargo.coverage {
             CoverageScope::AllCrates => {
                 rustflags.extend(INSTRUMENT_COVERAGE.map(str::to_owned));
@@ -239,40 +251,19 @@ pub struct BuiltTest {
     pub filter: Option<TargetFilter>,
 }
 
-/// An option of `cargo test` that selects targets.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum TargetFilter {
-    Lib,
-    Bin(TargetName),
-    Test(TargetName),
-    Bench(TargetName),
-}
-
-impl TargetFilter {
-    fn of(target: &Target) -> Option<Self> {
-        let name = || TargetName::new(target.name.clone());
-        match target.kind.first()? {
-            TargetKind::Bin => Some(Self::Bin(name())),
-            TargetKind::Test => Some(Self::Test(name())),
-            TargetKind::Bench => Some(Self::Bench(name())),
-            TargetKind::Lib
-            | TargetKind::RLib
-            | TargetKind::DyLib
-            | TargetKind::CDyLib
-            | TargetKind::StaticLib
-            | TargetKind::ProcMacro => Some(Self::Lib),
-            _ => None,
-        }
-    }
-
-    pub fn args(&self) -> impl Iterator<Item = &str> {
-        let (option, name) = match self {
-            Self::Lib => ("--lib", None),
-            Self::Bin(name) => ("--bin", Some(name)),
-            Self::Test(name) => ("--test", Some(name)),
-            Self::Bench(name) => ("--bench", Some(name)),
-        };
-        std::iter::once(option).chain(name.map(TargetName::as_str))
+fn target_filter(target: &Target) -> Option<TargetFilter> {
+    let name = || TargetName::new(target.name.clone());
+    match target.kind.first()? {
+        TargetKind::Bin => Some(TargetFilter::Bin(name())),
+        TargetKind::Test => Some(TargetFilter::Test(name())),
+        TargetKind::Bench => Some(TargetFilter::Bench(name())),
+        TargetKind::Lib
+        | TargetKind::RLib
+        | TargetKind::DyLib
+        | TargetKind::CDyLib
+        | TargetKind::StaticLib
+        | TargetKind::ProcMacro => Some(TargetFilter::Lib),
+        _ => None,
     }
 }
 
@@ -310,21 +301,32 @@ pub struct Built {
     pub programs: Vec<Program>,
 }
 
-/// Makes the command that builds all tests of a workspace. Use it with
-/// [`build_tests`].
-pub fn test_build_command(cargo: &CargoConfig, manifest_path: &Utf8Path) -> Command {
+/// Makes the command that builds the tests of `targets` in the packages that
+/// the configuration selects. Use it with [`build_tests`].
+pub fn test_build_command(
+    cargo: &CargoConfig,
+    manifest_path: &Utf8Path,
+    targets: &TargetSelection,
+) -> Command {
     let mut command = Command::new(&cargo.cargo);
     command
+        .args(["test", "--no-run"])
         .args([
-            "test",
-            "--workspace",
-            "--no-run",
             "--message-format=json-render-diagnostics",
             "--manifest-path",
         ])
         .arg(manifest_path)
         .env_remove("RUSTFLAGS")
         .stdout(Stdio::piped());
+    if cargo.tests.packages.is_empty() {
+        command.arg("--workspace");
+    }
+    for package in &cargo.tests.packages {
+        command.args(["--package", package.as_str()]);
+    }
+    if let TargetSelection::Only(filters) = targets {
+        command.args(filters.iter().flat_map(TargetFilter::args));
+    }
     command
 }
 
@@ -345,7 +347,7 @@ pub fn build_tests(command: &mut Command) -> Result<Option<Built>, InstrumentedT
                 (true, Some(executable)) => built.tests.push(BuiltTest {
                     key: PackageKey::new(artifact.package_id.repr),
                     manifest_path: artifact.manifest_path,
-                    filter: TargetFilter::of(&artifact.target),
+                    filter: target_filter(&artifact.target),
                     target: TargetName::new(artifact.target.name),
                     executable,
                 }),

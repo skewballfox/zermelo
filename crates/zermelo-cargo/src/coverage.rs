@@ -347,6 +347,9 @@ pub enum CoverageError {
         #[source]
         source: serde_json::Error,
     },
+    /// The provider cannot serialize the configuration.
+    #[error("cannot serialize the configuration")]
+    Serialize(#[from] serde_json::Error),
     /// There are more regions than an index can hold.
     #[error("the coverage data has more than {} regions", u32::MAX)]
     TooManyRegions,
@@ -406,7 +409,11 @@ impl Provider for PerTestCoverageProvider {
             Outcome::Known(tools) => builder.str(&tools.version.text),
             Outcome::Unknown(_) => builder.str("llvm-unknown"),
         };
-        match config.get::<CargoConfig>().ok_or(MissingConfig)?.coverage {
+        let cargo = config.get::<CargoConfig>().ok_or(MissingConfig)?;
+        if cargo.tests.is_partial() {
+            builder.serde(&cargo.tests)?;
+        }
+        match cargo.coverage {
             CoverageScope::AllCrates => {}
             CoverageScope::Workspace { .. } => {
                 builder.str("workspace-coverage");

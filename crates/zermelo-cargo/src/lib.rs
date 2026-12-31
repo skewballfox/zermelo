@@ -57,6 +57,7 @@ mod mir;
 mod mutants;
 mod process;
 mod run;
+mod selection;
 mod source;
 mod test_build;
 mod toolchain;
@@ -81,6 +82,7 @@ pub use mutants::{
     Mutant, MutantError, MutantOutcome, MutantResults, MutantResultsProvider, MutatedFunction,
 };
 pub use process::CommandError;
+pub use selection::{TargetFilter, TargetSelection, TestSelection};
 pub use source::{SourceHash, SourceHashError, SourceHashProvider};
 pub use test_build::{
     COVERAGE_WRAPPER_VAR, InstrumentedTests, InstrumentedTestsError, InstrumentedTestsProvider,

@@ -1,5 +1,6 @@
 //! `cargo zermelo`: measure code coverage and find redundant tests.
 
+use std::collections::BTreeSet;
 use std::env;
 use std::io::{self, Write};
 use std::num::NonZeroUsize;
@@ -12,9 +13,13 @@ use camino::{Utf8Path, Utf8PathBuf};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use zermelo_cargo::{
     COVERAGE_WRAPPER_VAR, CargoConfig, CoverageScope, DriverSource, InstallPolicy,
-    LIBRARY_PATH_VAR, LlvmOverrides, MirConfig, MirDriverProvider, instrumented_rustc,
+    LIBRARY_PATH_VAR, LlvmOverrides, MirConfig, MirDriverProvider, TargetFilter, TargetSelection,
+    TestSelection, instrumented_rustc,
 };
-use zermelo_core::{CacheStore, Config, Cx, Facts, FindingId, FsCache, Level, Outcome, Soundness};
+use zermelo_core::{
+    CacheStore, Config, Cx, Facts, FindingId, FsCache, Level, Outcome, PackageName, Soundness,
+    TargetName,
+};
 use zermelo_report::{Format, GapRows};
 
 #[derive(Parser)]
@@ -97,6 +102,19 @@ struct CommonArgs {
     /// The maximum number of tests that run at the same time.
     #[arg(long, short, global = true)]
     jobs: Option<NonZeroUsize>,
+    /// Use only the tests of this package. You can give the option many times.
+    #[arg(long, short, global = true, value_name = "NAME")]
+    package: Vec<String>,
+    /// Use only the unit tests of libraries, and other targets that you select.
+    #[arg(long, global = true)]
+    lib: bool,
+    /// Use only this integration test, and other targets that you select.
+    #[arg(long, global = true, value_name = "NAME")]
+    test: Vec<String>,
+    /// Use only the unit tests of this binary, and other targets that you
+    /// select.
+    #[arg(long, global = true, value_name = "NAME")]
+    bin: Vec<String>,
     /// The crates to measure the coverage of. `workspace` is faster if the
     /// workspace has large dependencies. The findings are the same.
     #[arg(long, global = true, value_enum, default_value_t = CoverageArg::All)]
@@ -343,6 +361,7 @@ fn cargo_config(args: &CommonArgs) -> Result<CargoConfig> {
     if let Some(jobs) = args.jobs {
         config.jobs = jobs;
     }
+    config.tests = test_selection(args);
     config.coverage = match args.coverage {
         CoverageArg::All => CoverageScope::AllCrates,
         CoverageArg::Workspace => CoverageScope::Workspace {
@@ -351,6 +370,26 @@ fn cargo_config(args: &CommonArgs) -> Result<CargoConfig> {
     };
     config.test_timeout = Duration::from_secs(args.test_timeout);
     Ok(config)
+}
+
+fn test_selection(args: &CommonArgs) -> TestSelection {
+    let names =
+        |names: &[String]| -> Vec<TargetName> { names.iter().map(TargetName::new).collect() };
+    let filters: BTreeSet<TargetFilter> = args
+        .lib
+        .then_some(TargetFilter::Lib)
+        .into_iter()
+        .chain(names(&args.test).into_iter().map(TargetFilter::Test))
+        .chain(names(&args.bin).into_iter().map(TargetFilter::Bin))
+        .collect();
+    TestSelection {
+        packages: args.package.iter().map(PackageName::new).collect(),
+        targets: if filters.is_empty() {
+            TargetSelection::All
+        } else {
+            TargetSelection::Only(filters)
+        },
+    }
 }
 
 fn user_rustflags() -> Vec<String> {

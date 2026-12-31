@@ -51,10 +51,10 @@ impl Drop for TempDir {
 
 fn run_standard_in(target: &TempDir, fixture: &str) -> Value {
     let manifest = root().join("test_cases").join(fixture).join("Cargo.toml");
-    run_standard_on(target, &manifest)
+    run_standard_on(target, &manifest, &[])
 }
 
-fn run_standard_on(target: &TempDir, manifest: &Path) -> Value {
+fn run_standard_on(target: &TempDir, manifest: &Path, options: &[&str]) -> Value {
     let output = Command::new(env!("CARGO_BIN_EXE_cargo-zermelo"))
         .args([
             "zermelo",
@@ -68,6 +68,7 @@ fn run_standard_on(target: &TempDir, manifest: &Path) -> Value {
             "--manifest-path",
         ])
         .arg(manifest)
+        .args(options)
         .env("CARGO_TARGET_DIR", &target.0)
         .output()
         .unwrap();
@@ -319,7 +320,7 @@ fn findings_of_unchanged_crates_stay_and_those_of_removed_targets_go() {
         copy(file);
     }
     let vacuous = || {
-        let report = run_standard_on(&target, &workspace.join("Cargo.toml"));
+        let report = run_standard_on(&target, &workspace.join("Cargo.toml"), &[]);
         reported_by(&report, "vacuous-test")
     };
     let all = ["vacuous_a", "vacuous_b", "vacuous_removed"];
@@ -329,6 +330,14 @@ fn findings_of_unchanged_crates_stay_and_those_of_removed_targets_go() {
     let source = std::fs::read_to_string(&library).unwrap();
     std::fs::write(&library, format!("{source}// A comment.\n")).unwrap();
     assert_eq!(vacuous(), all, "after a change to `a`");
+
+    let selected = |options: &[&str]| {
+        let report = run_standard_on(&target, &workspace.join("Cargo.toml"), options);
+        reported_by(&report, "vacuous-test")
+    };
+    assert_eq!(selected(&["-p", "a"]), all[..1]);
+    assert_eq!(selected(&["--lib"]), all[..2]);
+    assert_eq!(selected(&["-p", "b", "--test", "removed"]), all[2..]);
 
     let zermelo = target.0.join("zermelo");
     std::fs::remove_dir_all(zermelo.join("cache")).unwrap();

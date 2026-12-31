@@ -5,6 +5,8 @@ use std::time::Duration;
 use camino::Utf8PathBuf;
 use serde::Serialize;
 
+use crate::TestSelection;
+
 /// The configuration of the Cargo providers.
 ///
 /// Put one value into the [`zermelo_core::Config`] of the run. The providers
@@ -36,6 +38,8 @@ pub struct CargoConfig {
     /// The maximum number of tests that run at the same time.
     #[serde(skip)]
     pub jobs: NonZeroUsize,
+    /// The tests that zermelo builds and runs.
+    pub tests: TestSelection,
     /// The crates whose coverage zermelo measures.
     pub coverage: CoverageScope,
     /// The maximum time for one test. zermelo stops a test that runs longer.
@@ -53,6 +57,7 @@ impl CargoConfig {
             rustflags: Vec::new(),
             llvm: LlvmOverrides::default(),
             jobs: std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN),
+            tests: TestSelection::default(),
             coverage: CoverageScope::AllCrates,
             test_timeout: Duration::from_secs(300),
         }
