@@ -50,6 +50,7 @@ mod build_graph;
 mod config;
 mod coverage;
 mod functions;
+mod journal;
 mod lab;
 mod llvm;
 mod mir;

@@ -10,12 +10,13 @@ use std::time::Duration;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::de::{IgnoredAny, SeqAccess, Visitor};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use zermelo_core::{
     Config, Cost, CoverageSummary, Fact, Facts, Fingerprint, FingerprintBuilder, GetError, Outcome,
     Provider, RegionCounts, TestId, TestName, known,
 };
 
+use crate::journal::Journal;
 use crate::process::{CommandError, stdout_of};
 use crate::run::{for_each_parallel, run_with_timeout, test_command};
 use crate::{
@@ -365,6 +366,10 @@ fn io_error(path: &Utf8Path) -> impl FnOnce(io::Error) -> CoverageError + '_ {
 /// the [`crate::SourceHash`] and the LLVM version. Thus a change to a source
 /// file makes the provider run the tests again.
 ///
+/// If the cache store uses a disk, the provider also writes the result of each
+/// test to a file in the directory of the store when the test ends. If a run
+/// stops, the next run with the same key does not run these tests again.
+///
 /// ```no_run
 /// use zermelo_cargo::{CargoConfig, PerTestCoverageProvider};
 /// use zermelo_core::{Config, Cx, Facts, MemoryCache};
@@ -431,18 +436,40 @@ impl Provider for PerTestCoverageProvider {
         }
         fs::create_dir_all(&profiles).map_err(io_error(&profiles))?;
 
-        let jobs: Vec<Job<'_>> = tests
-            .binaries
-            .iter()
-            .flat_map(|binary| {
-                let mapped = Arc::new(AtomicBool::new(false));
-                binary.tests.iter().map(move |test| Job {
+        let key = self.fingerprint(facts, config, &())?;
+        let cache_dir = facts.cache().location().and_then(Utf8Path::from_path);
+        let (mut journal, mut earlier) = open_journal(cache_dir, &key)?;
+
+        let mut interner = Interner::new(&graph);
+        let mut runs = Vec::with_capacity(tests.test_count());
+        let mut jobs = Vec::new();
+        for binary in &tests.binaries {
+            let ended: Vec<Option<JobOutcome>> = binary
+                .tests
+                .iter()
+                .map(|test| earlier.remove(&(binary.executable.clone(), test.clone())))
+                .collect();
+            let mapped = Arc::new(AtomicBool::new(ended.iter().flatten().any(|outcome| {
+                matches!(&outcome.export, Some(export) if export.part == MapPart::Complete)
+            })));
+            for (test, ended) in binary.tests.iter().zip(ended) {
+                let job = Job {
                     binary,
                     test,
                     mapped: Arc::clone(&mapped),
-                })
-            })
-            .collect();
+                };
+                match ended {
+                    Some(outcome) => runs.push(interner.add(&job, outcome)?),
+                    None => jobs.push(job),
+                }
+            }
+        }
+        if !runs.is_empty() {
+            facts.progress(&format!(
+                "using the results of {} tests from a run that stopped",
+                runs.len()
+            ));
+        }
         facts.progress(&format!(
             "running {} tests, up to {} at a time",
             jobs.len(),
@@ -454,14 +481,23 @@ impl Provider for PerTestCoverageProvider {
             profiles: &profiles,
             timeout: cargo.test_timeout,
         };
-        let mut interner = Interner::new(&graph);
-        let mut runs = Vec::with_capacity(jobs.len());
         let mut first_error = None;
         for_each_parallel(
             cargo.jobs,
             &jobs,
             |index, job| runner.run(index, job),
-            |index, result| match result.and_then(|outcome| interner.add(&jobs[index], outcome)) {
+            |index, result| match result.and_then(|outcome| {
+                let ended = EndedTest {
+                    executable: jobs[index].binary.executable.clone(),
+                    name: jobs[index].test.clone(),
+                    outcome,
+                };
+                if let Some(journal) = &mut journal {
+                    let added = journal.add(&ended);
+                    added.map_err(io_error(journal.path()))?;
+                }
+                interner.add(&jobs[index], ended.outcome)
+            }) {
                 Ok(run) => {
                     runs.push(run);
                     ControlFlow::Continue(())
@@ -476,6 +512,10 @@ impl Provider for PerTestCoverageProvider {
             return Err(err);
         }
         let _ = fs::remove_dir_all(&profiles);
+        if let Some(journal) = journal {
+            let path = journal.path().to_owned();
+            journal.remove().map_err(io_error(&path))?;
+        }
         runs.sort_by(|a, b| a.id.cmp(&b.id));
         let (files, regions) = interner.finish();
         Ok(Outcome::Known(PerTestCoverage {
@@ -487,6 +527,25 @@ impl Provider for PerTestCoverageProvider {
     }
 }
 
+/// The outcomes of the tests that ended in a run that stopped.
+type EarlierOutcomes = HashMap<(Utf8PathBuf, TestName), JobOutcome>;
+
+fn open_journal(
+    cache_dir: Option<&Utf8Path>,
+    key: &Fingerprint,
+) -> Result<(Option<Journal<EndedTest>>, EarlierOutcomes), CoverageError> {
+    let Some(cache_dir) = cache_dir else {
+        return Ok((None, HashMap::new()));
+    };
+    let path = cache_dir.join("partial").join("per-test-coverage.jsonl");
+    let (journal, ended) = Journal::open(&path, key).map_err(io_error(&path))?;
+    let earlier = ended
+        .into_iter()
+        .map(|test: EndedTest| ((test.executable, test.name), test.outcome))
+        .collect();
+    Ok((Some(journal), earlier))
+}
+
 struct Job<'a> {
     binary: &'a TestBinary,
     test: &'a TestName,
@@ -494,6 +553,15 @@ struct Job<'a> {
     mapped: Arc<AtomicBool>,
 }
 
+/// A test of a run that did not end.
+#[derive(Serialize, Deserialize)]
+struct EndedTest {
+    executable: Utf8PathBuf,
+    name: TestName,
+    outcome: JobOutcome,
+}
+
+#[derive(Serialize, Deserialize)]
 struct JobOutcome {
     status: TestStatus,
     export: Option<Export>,
@@ -561,14 +629,27 @@ impl Runner<'_> {
     }
 }
 
-#[derive(Deserialize)]
+/// The part of the coverage map that an [`Export`] contains.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+enum MapPart {
+    #[default]
+    Complete,
+    /// Only the regions that the test ran.
+    Covered,
+}
+
+#[derive(Serialize, Deserialize)]
 struct Export {
+    /// `llvm-cov` always writes the complete map, and not this field.
+    #[serde(default)]
+    part: MapPart,
     data: Vec<ExportData>,
 }
 
 impl Export {
     /// Removes all regions that the test did not run.
     fn keep_covered(&mut self) {
+        self.part = MapPart::Covered;
         for data in &mut self.data {
             data.functions.retain_mut(|function| {
                 function.regions.retain(|region| region.count > 0);
@@ -578,12 +659,12 @@ impl Export {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct ExportData {
     functions: Vec<ExportFunction>,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct ExportFunction {
     name: String,
     filenames: Vec<String>,
@@ -600,6 +681,26 @@ struct RawRegion {
 }
 
 const CODE_REGION: u64 = 0;
+
+impl Serialize for RawRegion {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let Span { start, end } = self.span;
+        let position = [start.line, start.col, end.line, end.col].map(u64::from);
+        let expanded_file_id = 0;
+        let [line, col, end_line, end_col] = position;
+        [
+            line,
+            col,
+            end_line,
+            end_col,
+            self.count,
+            self.file_id as u64,
+            expanded_file_id,
+            self.kind,
+        ]
+        .serialize(serializer)
+    }
+}
 
 impl<'de> Deserialize<'de> for RawRegion {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -840,6 +941,15 @@ mod tests {
             (region.count, region.file_id, region.kind),
             (11, 1, CODE_REGION)
         );
+    }
+
+    #[test]
+    fn a_region_stays_the_same_in_the_file_of_a_stopped_run() {
+        let read = |json: &str| serde_json::from_str::<RawRegion>(json).unwrap();
+        let json = serde_json::to_string(&read("[3, 5, 7, 2, 11, 1, 0, 4]")).unwrap();
+        assert_eq!(json, "[3,5,7,2,11,1,0,4]");
+        let region = read(&json);
+        assert_eq!((region.count, region.file_id, region.kind), (11, 1, 4));
     }
 
     #[test]

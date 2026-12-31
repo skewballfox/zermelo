@@ -109,6 +109,8 @@ To make later runs fast, cache `target/zermelo/cache` between CI runs. For `--le
 
 zermelo stores expensive results, such as per-test coverage, in `target/zermelo/cache`. A result is reused only if nothing it depends on has changed: the source files, `Cargo.lock`, the Rust toolchain, the compiler flags, and the LLVM version. If you change any of these, zermelo computes the result again.
 
+If you stop a run, the next run continues. It does not repeat the tests and the mutants that ended, if nothing changed.
+
 ## Known limits
 
 The most important limits today:
