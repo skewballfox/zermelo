@@ -30,7 +30,7 @@ rustup component add llvm-tools-preview
 cargo install --path crates/zermelo-cli
 ```
 
-If you installed LLVM yourself, zermelo can use your copy, as long as its major version matches rustc's. To choose the tools yourself, set `LLVM_PROFDATA` and `LLVM_COV`.
+If you installed LLVM yourself, zermelo can use your copy, as long as its major version matches rustc's. To choose the tools yourself, set `LLVM_PROFDATA` and `LLVM_COV`. If one of these paths does not work, zermelo skips the checks that need it and exits with status 2.
 
 For `--level standard`, zermelo also needs a pinned nightly toolchain with the `rustc-dev` component, and its own compiler driver. zermelo installs both with rustup the first time that it needs them. The toolchain download is about 1 GB, and it does not change your default toolchain. To install them before the first run, for example in a CI image, run:
 

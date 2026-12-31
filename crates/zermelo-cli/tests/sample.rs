@@ -41,6 +41,24 @@ fn a_test_build_that_fails_gives_exit_status_2() {
 }
 
 #[test]
+fn a_wrong_path_of_an_llvm_tool_is_not_ignored() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let target = std::env::temp_dir().join(format!("zermelo-llvm-{}", std::process::id()));
+    let output = Command::new(env!("CARGO_BIN_EXE_cargo-zermelo"))
+        .args(["zermelo", "--quiet", "--format", "json", "--manifest-path"])
+        .arg(root.join("test_cases/sample/Cargo.toml"))
+        .env("CARGO_TARGET_DIR", &target)
+        .env("LLVM_COV", "/nonexistent/llvm-cov")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&target);
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let reason = report["skipped"][0]["unknown"]["reason"].as_str().unwrap();
+    assert!(reason.contains("/nonexistent/llvm-cov"), "{reason}");
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
 fn workspace_coverage_gives_the_same_findings() {
     check_sample("workspace");
 }
