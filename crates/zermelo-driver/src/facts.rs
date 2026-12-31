@@ -45,8 +45,10 @@ pub fn collect(tcx: TyCtxt<'_>, workspace: Option<&Workspace>) -> Option<CrateFa
 
 pub fn write(out_dir: &Path, tcx: TyCtxt<'_>, facts: &CrateFacts) -> io::Result<()> {
     fs::create_dir_all(out_dir)?;
-    let id = tcx.stable_crate_id(LOCAL_CRATE).as_u64();
-    let path = out_dir.join(format!("{}-{id:016x}.json", facts.crate_name));
+    let path = out_dir.join(zermelo_mir::facts_file_name(
+        &facts.crate_name,
+        &tcx.sess.opts.cg.extra_filename,
+    ));
     let tmp = path.with_extension("tmp");
     fs::write(&tmp, serde_json::to_vec(facts)?)?;
     fs::rename(tmp, path)

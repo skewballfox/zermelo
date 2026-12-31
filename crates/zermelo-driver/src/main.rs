@@ -79,6 +79,10 @@ impl rustc_driver::Callbacks for Analyzer {
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().collect();
     let program = args.remove(0);
+    if args == [zermelo_mir::SCHEMA_ARG] {
+        println!("{}", zermelo_mir::SCHEMA);
+        return ExitCode::SUCCESS;
+    }
     let out_dir = std::env::var_os(zermelo_mir::env::OUT_DIR).map(PathBuf::from);
     if out_dir.is_some() {
         // Cargo runs `<wrapper> <workspace wrapper> <rustc> ..` for workspace

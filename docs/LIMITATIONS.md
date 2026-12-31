@@ -194,7 +194,7 @@ Each entry has:
 ### `--no-install` can use an old driver
 
 - **Limit:** With `--no-install` (or `CARGO_NET_OFFLINE=true`), zermelo uses the driver binary that exists, without a rebuild.
-- **Effect:** In a zermelo development checkout, the driver can be older than its source. zermelo checks only that the driver and the toolchain agree.
+- **Effect:** In a zermelo development checkout, the driver can be older than its source. zermelo checks only that the toolchain and the data format agree.
 - **Possible paths:**
   1. Store a fingerprint of the driver source next to the binary, and skip the check when they differ.
 

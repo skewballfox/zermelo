@@ -49,8 +49,13 @@ pub use identity::{
 };
 
 /// The version of the format. Increase it when you change a type in this
-/// crate.
-pub const SCHEMA: u32 = 4;
+/// crate, or how zermelo and the driver use the environment variables and
+/// the facts files.
+pub const SCHEMA: u32 = 5;
+
+/// The argument that makes the driver print [`SCHEMA`] and stop. zermelo uses
+/// it to find a driver that is too old.
+pub const SCHEMA_ARG: &str = "--zermelo-schema";
 
 /// The nightly toolchain that the driver is built with. It must agree with
 /// `crates/zermelo-driver/rust-toolchain.toml`.
@@ -61,10 +66,27 @@ pub const TOOLCHAIN_COMPONENTS: &[&str] = &["rustc-dev", "llvm-tools", "rust-src
 
 /// The environment variables between zermelo and the driver.
 pub mod env {
-    /// The directory for the [`super::CrateFacts`] files.
+    /// The directory for the [`super::CrateFacts`] files. The name of a file
+    /// is [`super::facts_file_name`].
     pub const OUT_DIR: &str = "ZERMELO_MIR_OUT";
     /// The crate names of all workspace members, separated by commas.
     pub const WORKSPACE_CRATES: &str = "ZERMELO_WORKSPACE_CRATES";
+}
+
+/// Returns the name of the facts file of a crate.
+///
+/// `extra_filename` is the value of the rustc option `-C extra-filename`.
+/// Cargo gives a different value to each crate that it compiles, and uses it
+/// in the names of the compiled files.
+///
+/// ```
+/// use zermelo_mir::{CrateName, facts_file_name};
+///
+/// assert_eq!(facts_file_name(&CrateName::new("demo"), "-5d41402a"), "demo-5d41402a.json");
+/// ```
+#[must_use]
+pub fn facts_file_name(crate_name: &CrateName, extra_filename: &str) -> String {
+    format!("{crate_name}{extra_filename}.json")
 }
 
 /// The name of a crate as rustc knows it. It uses `_` where the Cargo
