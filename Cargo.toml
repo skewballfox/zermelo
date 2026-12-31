@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["fixtures", "crates/zermelo-driver"]
+exclude = ["test_cases", "crates/zermelo-driver"]
 
 [workspace.package]
 version = "0.1.0"

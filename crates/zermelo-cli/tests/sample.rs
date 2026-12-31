@@ -1,4 +1,4 @@
-//! Runs `cargo zermelo` on `fixtures/sample` in a new target directory.
+//! Runs `cargo zermelo` on `test_cases/sample` in a new target directory.
 
 use std::path::Path;
 use std::process::Command;
@@ -26,7 +26,7 @@ fn workspace_coverage_gives_the_same_findings() {
 
 fn check_sample(coverage: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let manifest = root.join("fixtures/sample/Cargo.toml");
+    let manifest = root.join("test_cases/sample/Cargo.toml");
     let target =
         std::env::temp_dir().join(format!("zermelo-sample-{coverage}-{}", std::process::id()));
 

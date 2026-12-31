@@ -1,4 +1,4 @@
-//! Runs `cargo zermelo --level deep` on the mutant fixtures.
+//! Runs `cargo zermelo --level deep` on the mutant test cases.
 //!
 //! The tests need the LLVM tools. Without them, they print a message and
 //! pass.
@@ -17,7 +17,7 @@ fn run_deep(fixture: &str) -> Option<Value> {
         .args(["zermelo", "--quiet", "--no-install", "--level", "deep"])
         .args(["--fail-on", "never", "--format", "json"])
         .args(["--test-timeout", "3", "--manifest-path"])
-        .arg(root.join("fixtures").join(fixture).join("Cargo.toml"))
+        .arg(root.join("test_cases").join(fixture).join("Cargo.toml"))
         .env("CARGO_TARGET_DIR", &target)
         .output()
         .unwrap();
