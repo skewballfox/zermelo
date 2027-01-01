@@ -1,10 +1,12 @@
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, BufReader};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use camino::{Utf8Path, Utf8PathBuf};
+use cargo_metadata::Message;
 use serde::{Deserialize, Serialize};
 use zermelo_core::{
     Config, Cost, Fact, Facts, Fingerprint, FingerprintBuilder, GetError, Outcome, Provider,
@@ -13,7 +15,10 @@ use zermelo_core::{
 use zermelo_mir::{CrateFacts, CrateName, Hazard};
 
 use crate::process::{CommandError, program_name, stdout_of};
-use crate::{BuildGraph, BuildGraphProvider, CargoConfig, MissingConfig, SourceHashProvider};
+use crate::{
+    BuildGraph, BuildGraphProvider, CargoConfig, Membership, MissingConfig, PackageKey,
+    SourceHashProvider,
+};
 
 /// Where zermelo gets the MIR driver.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -236,24 +241,35 @@ impl Provider for MirDriverProvider {
         ) {
             Ok(out) => out,
             Err(err) => {
-                return Ok(Outcome::Unknown(Unknown::new(format!(
+                return Ok(Outcome::Unknown(Unknown::failure(format!(
                     "the MIR driver does not start: {err}"
                 ))));
             }
         };
         if commit_hash(&driver_rustc) != commit_hash(&toolchain_rustc) {
             return Ok(Outcome::Unknown(
-                Unknown::new(format!(
+                Unknown::failure(format!(
                     "the MIR driver was built with a different compiler than {}",
                     mir.toolchain
                 ))
                 .with_hint(format!("Delete {} and run zermelo again.", mir.driver_dir)),
             ));
         }
+        let schema = stdout_of(
+            rustup_run(mir)
+                .arg(executable.as_str())
+                .arg(zermelo_mir::SCHEMA_ARG),
+        );
+        if schema.ok().and_then(|text| text.trim().parse().ok()) != Some(zermelo_mir::SCHEMA) {
+            return Ok(Outcome::Unknown(
+                Unknown::new("the MIR driver is for a different version of zermelo")
+                    .with_hint("Run `cargo zermelo setup`."),
+            ));
+        }
         let sysroot = match stdout_of(rustup_run(mir).args(["rustc", "--print", "sysroot"])) {
             Ok(out) => Utf8PathBuf::from(out.trim()),
             Err(err) => {
-                return Ok(Outcome::Unknown(Unknown::new(format!(
+                return Ok(Outcome::Unknown(Unknown::failure(format!(
                     "cannot find the sysroot of {}: {err}",
                     mir.toolchain
                 ))));
@@ -360,14 +376,14 @@ fn ensure_toolchain(facts: &Facts, mir: &MirConfig) -> Outcome<String> {
     }
     if let Err(err) = stdout_of(&mut install) {
         return Outcome::Unknown(
-            Unknown::new(format!("cannot install {}: {err}", mir.toolchain))
+            Unknown::failure(format!("cannot install {}: {err}", mir.toolchain))
                 .with_hint(install_hint),
         );
     }
     match toolchain_state(mir) {
         Ok(ToolchainState::Ready { rustc_version }) => Outcome::Known(rustc_version),
         _ => Outcome::Unknown(
-            Unknown::new(format!(
+            Unknown::failure(format!(
                 "{} is still not usable after installation",
                 mir.toolchain
             ))
@@ -439,7 +455,7 @@ fn ensure_driver(facts: &Facts, mir: &MirConfig) -> Result<Outcome<Utf8PathBuf>,
         })?;
     if !status.success() || !executable.is_file() {
         return Ok(Outcome::Unknown(
-            Unknown::new("the MIR driver build failed")
+            Unknown::failure("the MIR driver build failed")
                 .with_hint(format!("See {log_path} for the compiler output.")),
         ));
     }
@@ -493,14 +509,20 @@ impl MirFacts {
 ///
 /// The build runs `cargo check --workspace --tests` in
 /// `<target>/zermelo/mir`, so it does not change the normal build. It uses
-/// the cargo of [`CargoConfig`] with the rustc of the pinned toolchain, and
-/// the driver as `RUSTC_WORKSPACE_WRAPPER`. It sets `RUSTC_BOOTSTRAP=-1`, so
+/// the cargo of [`CargoConfig`] with the driver as `RUSTC_WORKSPACE_WRAPPER`. It sets `RUSTC_BOOTSTRAP=-1`, so
 /// that the nightly compiler rejects unstable features as a stable compiler
 /// does. A stable cargo passes no `-Z` options, so this setting is safe.
 ///
-/// The driver is also the `RUSTC_WRAPPER`. It sets `RUSTC_BOOTSTRAP=-1` again
-/// when a build script removes it to look for a nightly compiler. Thus the
-/// build does not use another compiler wrapper, such as `sccache`.
+/// Cargo does not run the driver for a crate that did not change. The provider
+/// then uses the facts of the earlier build again. It compiles all crates
+/// again if the driver or the list of workspace crates changed, or if a facts
+/// file is missing.
+///
+/// The driver is also `RUSTC` and the `RUSTC_WRAPPER`. It runs the rustc of the
+/// pinned toolchain. It sets `RUSTC_BOOTSTRAP=-1` again when a build script
+/// removes it, and it removes `-nightly` from the version. Thus build scripts
+/// do not enable nightly features. The build does not use another compiler
+/// wrapper, such as `sccache`.
 ///
 /// ```no_run
 /// use zermelo_cargo::{CargoConfig, DriverSource, MirConfig, MirFactsProvider};
@@ -564,16 +586,36 @@ impl Provider for MirFactsProvider {
         let zermelo_dir = graph.target_dir.join("zermelo");
         let out_dir = zermelo_dir.join("mir-facts");
         let log_path = zermelo_dir.join("logs").join("mir-build.log");
-        if out_dir.exists() {
-            fs::remove_dir_all(&out_dir).map_err(io_error(&out_dir))?;
-        }
+        let build_dir = zermelo_dir.join("mir");
+        let workspace_crates = workspace_crates(&graph);
+        let remove_build = || {
+            [&out_dir, &build_dir]
+                .into_iter()
+                .try_for_each(|dir| match fs::remove_dir_all(dir) {
+                    Err(err) if err.kind() != io::ErrorKind::NotFound => Err(io_error(dir)(err)),
+                    _ => Ok(()),
+                })
+        };
         fs::create_dir_all(zermelo_dir.join("logs")).map_err(io_error(&zermelo_dir))?;
+
+        // Cargo does not see a change of these inputs.
+        let inputs = {
+            let mut builder = FingerprintBuilder::new("mir-build");
+            builder
+                .bytes(&fs::read(&driver.executable).map_err(io_error(&driver.executable))?)
+                .str(&workspace_crates);
+            builder.finish().to_hex()
+        };
+        let inputs_path = zermelo_dir.join("mir-build-inputs");
+        if fs::read_to_string(&inputs_path).ok().as_deref() != Some(&*inputs) {
+            remove_build()?;
+            fs::write(&inputs_path, &*inputs).map_err(io_error(&inputs_path))?;
+        }
 
         facts.progress(&format!(
             "checking the workspace with the MIR driver ({})",
             mir.toolchain
         ));
-        let log = File::create(&log_path).map_err(io_error(&log_path))?;
         let rustc =
             driver
                 .sysroot
@@ -589,32 +631,97 @@ impl Provider for MirFactsProvider {
         .unwrap_or_default();
         let mut command = Command::new(&cargo.cargo);
         command
-            .args(["check", "--workspace", "--tests", "--manifest-path"])
+            .args(["check", "--workspace", "--tests"])
+            .args([
+                "--message-format=json-render-diagnostics",
+                "--manifest-path",
+            ])
             .arg(&cargo.manifest_path)
-            .env("RUSTC", rustc)
+            .env("RUSTC", &driver.executable)
+            .env(zermelo_mir::env::RUSTC, rustc)
             .env("RUSTC_WORKSPACE_WRAPPER", &driver.executable)
             .env("RUSTC_WRAPPER", &driver.executable)
             .env(LIBRARY_PATH_VAR, library_path)
-            .env("CARGO_TARGET_DIR", zermelo_dir.join("mir"))
+            .env("CARGO_TARGET_DIR", &build_dir)
             .env("CARGO_ENCODED_RUSTFLAGS", cargo.rustflags.join("\u{1f}"))
             .env("RUSTC_BOOTSTRAP", "-1")
             .env(zermelo_mir::env::OUT_DIR, &out_dir)
-            .env(zermelo_mir::env::WORKSPACE_CRATES, workspace_crates(&graph))
+            .env(zermelo_mir::env::WORKSPACE_CRATES, &workspace_crates)
             .env_remove("RUSTFLAGS")
             .env_remove("RUSTUP_TOOLCHAIN")
-            .stdout(Stdio::null())
-            .stderr(log);
-        let status = command.status().map_err(|source| MirError::Io {
-            path: Utf8PathBuf::from(program_name(&command)),
-            source,
-        })?;
-        if !status.success() {
-            return Ok(Outcome::Unknown(
-                Unknown::new(format!("the analysis build with {} failed", mir.toolchain))
-                    .with_hint(format!("See {log_path} for the compiler output.")),
-            ));
+            .stdout(Stdio::piped());
+        let mut check = || -> Result<Option<Vec<Utf8PathBuf>>, MirError> {
+            command.stderr(File::create(&log_path).map_err(io_error(&log_path))?);
+            let names = facts_file_names(&mut command, &graph)?;
+            Ok(names.map(|names| names.iter().map(|name| out_dir.join(name)).collect()))
+        };
+        let mut files = check()?;
+        if files
+            .as_ref()
+            .is_some_and(|files| files.iter().any(|file| !file.is_file()))
+        {
+            remove_build()?;
+            files = check()?;
         }
-        read_facts(&out_dir, &mir.toolchain)
+        match files {
+            Some(files) => {
+                remove_other_files(&out_dir, &files);
+                read_facts(files, &mir.toolchain)
+            }
+            None => Ok(Outcome::Unknown(
+                Unknown::failure(format!("the analysis build with {} failed", mir.toolchain))
+                    .with_hint(format!("See {log_path} for the compiler output.")),
+            )),
+        }
+    }
+}
+
+/// Runs the analysis build. Returns the names of the facts files of all
+/// workspace crates, also of those that did not change. Returns `None` if the
+/// build fails.
+fn facts_file_names(
+    command: &mut Command,
+    graph: &BuildGraph,
+) -> Result<Option<BTreeSet<String>>, MirError> {
+    let program = Utf8PathBuf::from(program_name(command));
+    let mut child = command.spawn().map_err(io_error(&program))?;
+    let mut names = BTreeSet::new();
+    if let Some(stdout) = child.stdout.take() {
+        for message in Message::parse_stream(BufReader::new(stdout)) {
+            if let Message::CompilerArtifact(artifact) = message.map_err(io_error(&program))?
+                && !artifact.target.is_custom_build()
+                && graph
+                    .package(&PackageKey::new(artifact.package_id.repr))
+                    .is_some_and(|package| package.membership == Membership::Workspace)
+            {
+                let crate_name = CrateName::from_target(&artifact.target.name);
+                names.extend(
+                    artifact
+                        .filenames
+                        .iter()
+                        .find_map(|path| extra_filename(path))
+                        .map(|extra| zermelo_mir::facts_file_name(&crate_name, extra)),
+                );
+            }
+        }
+    }
+    let status = child.wait().map_err(io_error(&program))?;
+    Ok(status.success().then_some(names))
+}
+
+/// Returns the part of a file name that Cargo gives rustc as
+/// `-C extra-filename`, for example `-5d41402a` in `libdemo-5d41402a.rmeta`.
+fn extra_filename(path: &Utf8Path) -> Option<&str> {
+    let stem = path.file_stem()?;
+    stem.rfind('-').map(|start| &stem[start..])
+}
+
+/// Removes the facts of crates that are no longer in the workspace.
+fn remove_other_files(out_dir: &Utf8Path, wanted: &[Utf8PathBuf]) {
+    for entry in out_dir.read_dir_utf8().into_iter().flatten().flatten() {
+        if !wanted.iter().any(|path| path == entry.path()) {
+            let _ = fs::remove_file(entry.path());
+        }
     }
 }
 
@@ -629,37 +736,24 @@ fn workspace_crates(graph: &BuildGraph) -> String {
     names.join(",")
 }
 
-fn read_facts(out_dir: &Utf8Path, toolchain: &str) -> Result<Outcome<MirFacts>, MirError> {
-    let mut crates = Vec::new();
-    let entries = match fs::read_dir(out_dir) {
-        Ok(entries) => entries,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            return Ok(Outcome::Unknown(Unknown::new(
-                "the MIR driver wrote no facts",
-            )));
-        }
-        Err(source) => {
-            return Err(MirError::Io {
-                path: out_dir.to_owned(),
-                source,
-            });
-        }
-    };
-    let mut paths: Vec<Utf8PathBuf> = entries
-        .filter_map(Result::ok)
-        .filter_map(|entry| Utf8PathBuf::from_path_buf(entry.path()).ok())
-        .filter(|path| path.extension() == Some("json"))
-        .collect();
-    paths.sort();
-    for path in paths {
-        let bytes = fs::read(&path).map_err(io_error(&path))?;
+fn read_facts(files: Vec<Utf8PathBuf>, toolchain: &str) -> Result<Outcome<MirFacts>, MirError> {
+    let mut crates = Vec::with_capacity(files.len());
+    for path in files {
+        let bytes = match fs::read(&path) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                return Ok(Outcome::Unknown(Unknown::failure(format!(
+                    "the MIR driver did not write {path}"
+                ))));
+            }
+            result => result.map_err(io_error(&path))?,
+        };
         let facts: CrateFacts =
             serde_json::from_slice(&bytes).map_err(|source| MirError::Facts {
                 path: path.clone(),
                 source,
             })?;
         if facts.schema != zermelo_mir::SCHEMA {
-            return Ok(Outcome::Unknown(Unknown::new(format!(
+            return Ok(Outcome::Unknown(Unknown::failure(format!(
                 "the MIR driver writes format {}, but zermelo reads format {}",
                 facts.schema,
                 zermelo_mir::SCHEMA

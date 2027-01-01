@@ -31,26 +31,30 @@ fn root() -> PathBuf {
 }
 
 fn run_standard(fixture: &str) -> Value {
-    run_standard_in(&TargetDir::new(fixture), fixture)
+    run_standard_in(&TempDir::new(fixture), fixture)
 }
 
-/// A new target directory. The value removes the directory at the end.
-struct TargetDir(PathBuf);
+/// A new temporary directory. The value removes the directory at the end.
+struct TempDir(PathBuf);
 
-impl TargetDir {
+impl TempDir {
     fn new(name: &str) -> Self {
         Self(std::env::temp_dir().join(format!("zermelo-mir-{name}-{}", std::process::id())))
     }
 }
 
-impl Drop for TargetDir {
+impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
-fn run_standard_in(target: &TargetDir, fixture: &str) -> Value {
+fn run_standard_in(target: &TempDir, fixture: &str) -> Value {
     let manifest = root().join("test_cases").join(fixture).join("Cargo.toml");
+    run_standard_on(target, &manifest, &[])
+}
+
+fn run_standard_on(target: &TempDir, manifest: &Path, options: &[&str]) -> Value {
     let output = Command::new(env!("CARGO_BIN_EXE_cargo-zermelo"))
         .args([
             "zermelo",
@@ -63,7 +67,8 @@ fn run_standard_in(target: &TargetDir, fixture: &str) -> Value {
             "json",
             "--manifest-path",
         ])
-        .arg(&manifest)
+        .arg(manifest)
+        .args(options)
         .env("CARGO_TARGET_DIR", &target.0)
         .output()
         .unwrap();
@@ -235,7 +240,7 @@ fn pointer_assertions_have_all_places_that_make_an_object() {
         eprintln!("skipped: {} is not installed", zermelo_mir_toolchain());
         return;
     }
-    let target = TargetDir::new("identity");
+    let target = TempDir::new("identity");
     run_standard_in(&target, "identity");
     let assertions: Vec<(String, Value)> =
         std::fs::read_dir(target.0.join("zermelo").join("mir-facts"))
@@ -286,4 +291,76 @@ fn pointer_assertions_have_all_places_that_make_an_object() {
     ] {
         assert_eq!(find(name)["origins"]["reason"]["kind"], reason, "{name}");
     }
+}
+
+#[test]
+fn findings_of_unchanged_crates_stay_and_those_of_removed_targets_go() {
+    if !toolchain_installed() {
+        eprintln!("skipped: {} is not installed", zermelo_mir_toolchain());
+        return;
+    }
+    // zermelo does not read sources in the target directory.
+    let target = TempDir::new("unchanged-target");
+    let workspace_dir = TempDir::new("unchanged-workspace");
+    let workspace = &workspace_dir.0;
+    let copy = |file: &str| {
+        let to = workspace.join(file);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(root().join("test_cases/unchanged").join(file), to).unwrap();
+    };
+    for file in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "a/Cargo.toml",
+        "a/src/lib.rs",
+        "b/Cargo.toml",
+        "b/src/lib.rs",
+        "b/tests/removed.rs",
+    ] {
+        copy(file);
+    }
+    let vacuous = || {
+        let report = run_standard_on(&target, &workspace.join("Cargo.toml"), &[]);
+        reported_by(&report, "vacuous-test")
+    };
+    let all = ["vacuous_a", "vacuous_b", "vacuous_removed"];
+    assert_eq!(vacuous(), all);
+
+    let library = workspace.join("a/src/lib.rs");
+    let source = std::fs::read_to_string(&library).unwrap();
+    std::fs::write(&library, format!("{source}// A comment.\n")).unwrap();
+    assert_eq!(vacuous(), all, "after a change to `a`");
+
+    let selected = |options: &[&str]| {
+        let report = run_standard_on(&target, &workspace.join("Cargo.toml"), options);
+        reported_by(&report, "vacuous-test")
+    };
+    assert_eq!(selected(&["-p", "a"]), all[..1]);
+    assert_eq!(selected(&["--lib"]), all[..2]);
+    assert_eq!(selected(&["-p", "b", "--test", "removed"]), all[2..]);
+
+    let zermelo = target.0.join("zermelo");
+    std::fs::remove_dir_all(zermelo.join("cache")).unwrap();
+    assert_eq!(vacuous(), all, "without the cache");
+
+    std::fs::remove_dir_all(zermelo.join("cache")).unwrap();
+    std::fs::remove_dir_all(zermelo.join("mir-facts")).unwrap();
+    assert_eq!(vacuous(), all, "without the facts files");
+
+    std::fs::remove_file(workspace.join("b/tests/removed.rs")).unwrap();
+    assert_eq!(vacuous(), all[..2]);
+}
+
+#[test]
+fn tests_that_can_run_a_workspace_binary_are_not_proven() {
+    if !toolchain_installed() {
+        eprintln!("skipped: {} is not installed", zermelo_mir_toolchain());
+        return;
+    }
+    let report = run_standard("programs");
+    assert_eq!(report["skipped"], Value::Array(Vec::new()));
+    assert_eq!(
+        reported_by(&report, "no-workspace-mentions"),
+        ["none_concat", "none_std_only"]
+    );
 }

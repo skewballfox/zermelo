@@ -88,7 +88,7 @@ pub use finding::{
 };
 pub use fingerprint::{Fingerprint, FingerprintBuilder};
 pub use oracle_gap::{EmptyGap, MutationScore, OracleGap, OracleGaps};
-pub use outcome::{Outcome, Unknown};
+pub use outcome::{Outcome, Unknown, UnknownCause};
 pub use report::{
     CheckFailure, CoverageSummary, RegionCounts, Report, SkippedCheck, SuppressedFinding,
 };

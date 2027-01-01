@@ -194,17 +194,17 @@ Each entry has:
 ### `--no-install` can use an old driver
 
 - **Limit:** With `--no-install` (or `CARGO_NET_OFFLINE=true`), zermelo uses the driver binary that exists, without a rebuild.
-- **Effect:** In a zermelo development checkout, the driver can be older than its source. zermelo checks only that the driver and the toolchain agree.
+- **Effect:** In a zermelo development checkout, the driver can be older than its source. zermelo checks only that the toolchain and the data format agree.
 - **Possible paths:**
   1. Store a fingerprint of the driver source next to the binary, and skip the check when they differ.
 
-### Build scripts that detect nightly can change the code
+### Build scripts see the version of the pinned toolchain
 
-- **Limit:** zermelo runs the analysis build with `RUSTC_BOOTSTRAP=-1`, so feature probes (as in `autocfg`) fail as on stable. The driver sets the variable again for probes that remove it (as in `proc-macro2`), if they use `RUSTC_WRAPPER`. But crates that read the version text, such as `rustversion` and `version_check`, still see `nightly`.
-- **Effect:** A workspace crate that enables code for nightly only can look different to the driver than to the stable compiler. A finding about a test that uses such code could be wrong.
+- **Limit:** In the analysis build, build scripts and crates such as `rustversion` see a stable compiler with the version number of the pinned nightly. This version can be newer than that of the project's compiler.
+- **Effect:** A workspace crate that enables code for a newer compiler can look different to the driver than to the project's compiler. A finding about a test that uses such code could be wrong.
 - **Possible paths:**
-  1. Find these crates among the build dependencies of workspace members, and lower the soundness of the check for those members.
-  2. Give build scripts a `RUSTC` wrapper that reports the matching stable version for `-vV`.
+  1. Report the version of the project's compiler. A build script can then disable code that the pinned nightly needs.
+  2. Find these crates among the build dependencies of workspace members, and lower the soundness of the check for those members.
 
 ### Code that runs before `main`, or replaces a global hook, blocks the check
 
@@ -243,12 +243,24 @@ Each entry has:
 - **Possible paths:**
   1. Compute a backward slice from each assertion on MIR (as flowistry does), and report assertions whose slice mentions no workspace code.
 
-### `include!` and its siblings make the result unknown
+### `include!`, `env!` and `Command` make the result unknown
 
-- **Limit:** If a test uses `include!`, `include_str!` or `include_bytes!`, the driver does not decide.
-- **Effect:** The test is never reported, even when the included file is not workspace code.
+- **Limit:** The driver does not decide about a test that uses one of these:
+  - `include!`, `include_str!` or `include_bytes!`
+  - `env!` or `option_env!`
+  - `std::process::Command`
+  - a dependency, in an integration test of a package with a binary
+- **Effect:** The test is never reported, even when the file or the program is not from the workspace.
 - **Possible paths:**
   1. Resolve the included path, and decide by whether the file is in a workspace member and is not a test fixture.
+  2. Accept `env!` for variables that do not name a file, such as `CARGO_PKG_NAME`.
+
+### `no-workspace-mentions` does not see files that a test reads at run time
+
+- **Limit:** The driver does not see that a test opens a workspace file by its path, or that a dependency starts a workspace binary for a unit test.
+- **Effect:** `no-workspace-mentions` can report such a test as proven, although a change to the file or to the binary can make it fail.
+- **Possible paths:**
+  1. Make no claim about a test that can reach `std::fs` or `std::process`. This needs the function bodies of the dependencies.
 
 ### `duplicate-test` is not sound
 

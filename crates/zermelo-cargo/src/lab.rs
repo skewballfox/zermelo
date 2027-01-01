@@ -8,8 +8,8 @@ use zermelo_core::{PackageName, TargetName, TestId};
 
 use crate::mutants::{MutantError, io_error};
 use crate::run::{for_each_parallel, run_with_timeout, test_command};
-use crate::test_build::{Built, ProgramKind, TargetFilter, build_tests, test_build_command};
-use crate::{BuildGraph, CargoConfig, TestStatus, workspace_copy};
+use crate::test_build::{Built, ProgramKind, build_tests, test_build_command};
+use crate::{BuildGraph, CargoConfig, TargetFilter, TargetSelection, TestStatus, workspace_copy};
 
 /// One test executable in the copy of the workspace.
 pub struct Executable {
@@ -22,12 +22,6 @@ pub struct Executable {
 /// are two executables. libtest passes if a name is not in the executable, so
 /// zermelo runs the test in both.
 type Executables = HashMap<(PackageName, TargetName), Vec<Executable>>;
-
-/// The targets that a build makes.
-pub enum Selection {
-    All,
-    Only(BTreeSet<TargetFilter>),
-}
 
 /// The workspace without a mutant.
 pub struct Baseline {
@@ -47,7 +41,7 @@ impl Baseline {
     }
 
     /// Returns the targets to build for `tests`.
-    pub fn selection(&self, tests: &[ScheduledTest<'_>]) -> Selection {
+    pub fn selection(&self, tests: &[ScheduledTest<'_>]) -> TargetSelection {
         let needed = tests
             .iter()
             .filter_map(|test| self.executables.get(&target_of(test.id)))
@@ -56,9 +50,9 @@ impl Baseline {
             .collect::<Option<BTreeSet<_>>>();
         match (needed, &self.required) {
             (Some(needed), Some(required)) if !needed.is_empty() => {
-                Selection::Only(needed.union(required).cloned().collect())
+                TargetSelection::Only(needed.union(required).cloned().collect())
             }
-            _ => Selection::All,
+            _ => TargetSelection::All,
         }
     }
 }
@@ -135,7 +129,7 @@ impl<'a> Lab<'a> {
 
     /// Runs `tests` without a mutant. Returns `None` if the build fails.
     pub fn baseline(&self, tests: &BTreeSet<&TestId>) -> Result<Option<Baseline>, MutantError> {
-        let Some(built) = self.build(&Selection::All)? else {
+        let Some(built) = self.build(&self.cargo.tests.targets)? else {
             return Ok(None);
         };
         let required = required_targets(&self.root, &built);
@@ -191,17 +185,17 @@ impl<'a> Lab<'a> {
     /// mutant does not compile.
     pub fn test(
         &mut self,
-        selection: &Selection,
+        selection: &TargetSelection,
         tests: &[ScheduledTest<'_>],
     ) -> Result<Option<Vec<TimedRun>>, MutantError> {
         let mut built = match selection {
-            Selection::Only(_) if self.can_select => self.build(selection)?,
+            TargetSelection::Only(_) if self.can_select => self.build(selection)?,
             _ => None,
         };
         // Cargo also refuses some selections, for example if another package
         // has a target with the same name and required features.
         if built.is_none() {
-            built = self.build(&Selection::All)?;
+            built = self.build(&self.cargo.tests.targets)?;
             self.can_select &= built.is_none();
         }
         built
@@ -209,13 +203,13 @@ impl<'a> Lab<'a> {
             .transpose()
     }
 
-    fn build(&self, selection: &Selection) -> Result<Option<Built>, MutantError> {
+    fn build(&self, selection: &TargetSelection) -> Result<Option<Built>, MutantError> {
         let mut rustflags = self.cargo.rustflags.clone();
         // A mutant can have unused variables. `#![deny(warnings)]` must not
         // make it unviable.
         rustflags.push("--cap-lints=allow".to_owned());
         let log = fs::File::create(&self.log).map_err(io_error(&self.log))?;
-        let mut command = test_build_command(self.cargo, &self.root.join("Cargo.toml"));
+        let mut command = test_build_command(self.cargo, &self.root.join("Cargo.toml"), selection);
         command
             .env("CARGO_TARGET_DIR", &self.target_dir)
             .env("CARGO_ENCODED_RUSTFLAGS", rustflags.join("\u{1f}"))
@@ -224,9 +218,6 @@ impl<'a> Lab<'a> {
             .env("CARGO_PROFILE_DEV_DEBUG", "0")
             .env("CARGO_PROFILE_TEST_DEBUG", "0")
             .stderr(log);
-        if let Selection::Only(filters) = selection {
-            command.args(filters.iter().flat_map(TargetFilter::args));
-        }
         Ok(build_tests(&mut command)?)
     }
 
@@ -409,8 +400,8 @@ mod tests {
                 limit: Duration::ZERO,
             };
             match baseline.selection(&[test]) {
-                Selection::All => None,
-                Selection::Only(filters) => Some(filters),
+                TargetSelection::All => None,
+                TargetSelection::Only(filters) => Some(filters),
             }
         };
         let required = BTreeSet::from([integration("cli")]);

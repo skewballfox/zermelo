@@ -40,9 +40,12 @@ pub enum LlvmToolsError {
 ///
 /// The provider tries these locations in this order:
 ///
-/// 1. the paths in [`crate::LlvmOverrides`]
-/// 2. the `bin` directory of the `llvm-tools-preview` rustup component
-/// 3. the program search path, with and without a version suffix
+/// 1. the `bin` directory of the `llvm-tools-preview` rustup component
+/// 2. the program search path, with and without a version suffix
+///
+/// A path in [`crate::LlvmOverrides`] replaces the search for that tool. If
+/// the program at this path does not agree with rustc, the provider does not
+/// try other programs.
 ///
 /// If no tools agree with rustc, the result is [`Outcome::Unknown`].
 ///
@@ -89,6 +92,16 @@ impl Provider for LlvmToolsProvider {
                 "rustc did not tell its LLVM version",
             )));
         };
+        let overrides = [&cargo.llvm.profdata, &cargo.llvm.cov];
+        if let Some(reason) = overrides
+            .into_iter()
+            .flatten()
+            .find_map(|path| override_problem(path, wanted))
+        {
+            return Ok(Outcome::Unknown(Unknown::failure(reason).with_hint(
+                "Correct the path, or remove it so that zermelo looks for the LLVM tools.",
+            )));
+        }
         let found =
             candidates(cargo, &toolchain, wanted)
                 .into_iter()
@@ -113,6 +126,21 @@ impl Provider for LlvmToolsProvider {
     }
 }
 
+/// Returns the reason that the tool at a path from the user is not usable.
+fn override_problem(path: &Path, wanted: u32) -> Option<String> {
+    let path_text = path.display();
+    match tool_version(path) {
+        None => Some(format!(
+            "zermelo was told to use {path_text}, but it is not an LLVM tool that starts"
+        )),
+        Some(version) if version.major != wanted => Some(format!(
+            "zermelo was told to use {path_text}, but it has LLVM version {}, and rustc uses LLVM {wanted}",
+            version.text
+        )),
+        Some(_) => None,
+    }
+}
+
 fn candidates(cargo: &CargoConfig, toolchain: &Toolchain, major: u32) -> Vec<(PathBuf, PathBuf)> {
     let rustup_bin = toolchain
         .sysroot
@@ -125,21 +153,22 @@ fn candidates(cargo: &CargoConfig, toolchain: &Toolchain, major: u32) -> Vec<(Pa
             PathBuf::from(format!("llvm-cov{suffix}")),
         )
     };
-    let mut list = Vec::new();
-    if cargo.llvm.profdata.is_some() || cargo.llvm.cov.is_some() {
-        let (profdata, cov) = named("");
-        list.push((
+    [
+        (
+            rustup_bin.join("llvm-profdata").into(),
+            rustup_bin.join("llvm-cov").into(),
+        ),
+        named(""),
+        named(&format!("-{major}")),
+    ]
+    .into_iter()
+    .map(|(profdata, cov)| {
+        (
             cargo.llvm.profdata.clone().unwrap_or(profdata),
             cargo.llvm.cov.clone().unwrap_or(cov),
-        ));
-    }
-    list.push((
-        rustup_bin.join("llvm-profdata").into(),
-        rustup_bin.join("llvm-cov").into(),
-    ));
-    list.push(named(""));
-    list.push(named(&format!("-{major}")));
-    list
+        )
+    })
+    .collect()
 }
 
 fn tool_version(program: &Path) -> Option<LlvmVersion> {

@@ -20,6 +20,45 @@ fn sample_findings_match_its_redundant_tests() {
 }
 
 #[test]
+fn a_test_build_that_fails_gives_exit_status_2() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let target = std::env::temp_dir().join(format!("zermelo-broken-{}", std::process::id()));
+    let output = Command::new(env!("CARGO_BIN_EXE_cargo-zermelo"))
+        .args(["zermelo", "--quiet", "--format", "json", "--manifest-path"])
+        .arg(root.join("test_cases/broken/Cargo.toml"))
+        .env("CARGO_TARGET_DIR", &target)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&target);
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let unknown = &report["skipped"][0]["unknown"];
+    if unknown["cause"] == "not-available" {
+        eprintln!("skipped, probably no LLVM tools: {unknown}");
+        return;
+    }
+    assert_eq!(unknown["reason"], "the instrumented test build failed");
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn a_wrong_path_of_an_llvm_tool_is_not_ignored() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let target = std::env::temp_dir().join(format!("zermelo-llvm-{}", std::process::id()));
+    let output = Command::new(env!("CARGO_BIN_EXE_cargo-zermelo"))
+        .args(["zermelo", "--quiet", "--format", "json", "--manifest-path"])
+        .arg(root.join("test_cases/sample/Cargo.toml"))
+        .env("CARGO_TARGET_DIR", &target)
+        .env("LLVM_COV", "/nonexistent/llvm-cov")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&target);
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let reason = report["skipped"][0]["unknown"]["reason"].as_str().unwrap();
+    assert!(reason.contains("/nonexistent/llvm-cov"), "{reason}");
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
 fn workspace_coverage_gives_the_same_findings() {
     check_sample("workspace");
 }
@@ -74,4 +113,40 @@ fn check_sample(coverage: &str) {
     let coverage = &report["coverage"];
     assert_eq!(coverage["tests"], 7, "the ignored test must not run");
     assert_eq!(coverage["local"]["covered"], coverage["local"]["total"]);
+}
+
+#[test]
+fn a_selection_runs_only_its_tests_and_has_its_own_cache_entry() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let target = std::env::temp_dir().join(format!("zermelo-select-{}", std::process::id()));
+    let run = |options: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_cargo-zermelo"))
+            .args(["zermelo", "--quiet", "--format", "json", "--manifest-path"])
+            .arg(root.join("test_cases/sample/Cargo.toml"))
+            .args(options)
+            .env("CARGO_TARGET_DIR", &target)
+            .output()
+            .unwrap();
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        (report, output.status.code())
+    };
+    let (all, _) = run(&[]);
+    if !all["skipped"].as_array().unwrap().is_empty() {
+        eprintln!("skipped, probably no LLVM tools");
+        let _ = std::fs::remove_dir_all(&target);
+        return;
+    }
+    let tests = |options: &[&str]| run(options).0["coverage"]["tests"].as_u64().unwrap();
+    let library = tests(&["--lib"]);
+    let integration = tests(&["-p", "sample", "--test", "integration"]);
+    assert_eq!(tests(&["--package", "sample"]), 7);
+    assert_eq!(library + integration, 7);
+    assert!(library > 0 && integration > 0);
+    let (unknown, status) = run(&["-p", "missing"]);
+    let _ = std::fs::remove_dir_all(&target);
+    assert_eq!(
+        unknown["skipped"][0]["unknown"]["reason"],
+        "the workspace has no package `missing`"
+    );
+    assert_eq!(status, Some(2));
 }

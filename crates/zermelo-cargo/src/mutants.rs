@@ -264,6 +264,10 @@ impl Provider for MutantResultsProvider {
             Outcome::Known(source) => builder.fingerprint(&source.0),
             Outcome::Unknown(_) => builder.str("source-unknown"),
         };
+        let cargo = config.get::<CargoConfig>().ok_or(MissingConfig)?;
+        if cargo.tests.is_partial() {
+            builder.serde(&cargo.tests)?;
+        }
         Ok(builder.finish())
     }
 
@@ -299,6 +303,10 @@ impl Provider for MutantResultsProvider {
             builder
                 .str(&toolchain.version_info)
                 .serde(&cargo.rustflags)?;
+            if !cargo.tests.packages.is_empty() {
+                // Cargo can enable other features of the dependencies.
+                builder.serde(&cargo.tests.packages)?;
+            }
             add_cargo_files(&mut builder, &graph);
             sources.add_code_outside_of(&index.covered, &graph, &mut builder)?;
             builder.finish()
@@ -325,7 +333,7 @@ impl Provider for MutantResultsProvider {
             let mut lab = Lab::new(cargo, &graph)?;
             let Some(baseline) = lab.baseline(&tests)? else {
                 return Ok(Outcome::Unknown(
-                    Unknown::new("the test build in a copy of the workspace failed")
+                    Unknown::failure("the test build in a copy of the workspace failed")
                         .with_hint(format!("See {} for the compiler output.", lab.log())),
                 ));
             };

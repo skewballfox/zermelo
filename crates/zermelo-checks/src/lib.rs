@@ -53,7 +53,9 @@ pub use no_workspace_mentions::{NoWorkspaceMentions, no_workspace_mentions};
 pub use oracle_gaps::oracle_gaps;
 pub use pseudo_tested_function::{PseudoTestedFunction, pseudo_tested_function};
 pub use vacuous_test::{VacuousTest, vacuous_test};
-use zermelo_cargo::{BuildGraphProvider, MutantResultsProvider, PerTestCoverageProvider};
+use zermelo_cargo::{
+    BuildGraphProvider, CargoConfig, MutantResultsProvider, PerTestCoverageProvider,
+};
 use zermelo_core::{Check, Cx, Level, Outcome, Report, run_checks};
 
 /// Returns all checks, in the order of their level.
@@ -82,6 +84,9 @@ pub fn all() -> Vec<Box<dyn Check>> {
 /// wrong findings, and adds the oracle gaps to the report. See
 /// [`suppress_unique_kills`] and [`oracle_gaps`].
 ///
+/// If [`CargoConfig::tests`] leaves out tests, the report has only findings
+/// for the selected tests, and no findings about functions.
+///
 /// The function does not stop at a failure. The report records failures and
 /// skipped checks.
 ///
@@ -99,6 +104,18 @@ pub fn analyze(cx: &mut Cx, level: Level) -> Report {
     let checks = all();
     let checks: Vec<&dyn Check> = checks.iter().map(AsRef::as_ref).collect();
     let mut report = run_checks(cx, &checks, level);
+    // The compiler data contains all tests of the workspace.
+    if tests_are_partial(cx)
+        && let Ok(Outcome::Known(graph)) = cx.get::<BuildGraphProvider>(&())
+        && let Some(cargo) = cx.config.get::<CargoConfig>()
+    {
+        report.findings.retain(|finding| {
+            finding
+                .subject
+                .test()
+                .is_none_or(|test| cargo.tests.contains(&graph, test))
+        });
+    }
     if let Ok(Outcome::Known(coverage)) = cx.get::<PerTestCoverageProvider>(&()) {
         report.coverage = Some(coverage.summary());
     }
@@ -111,14 +128,23 @@ pub fn analyze(cx: &mut Cx, level: Level) -> Report {
         && let Ok(Outcome::Known(results)) = cx.get::<MutantResultsProvider>(&())
     {
         suppress_unique_kills(&mut report, &results);
-        if let (Ok(Outcome::Known(graph)), Ok(Outcome::Known(coverage))) = (
-            cx.get::<BuildGraphProvider>(&()),
-            cx.get::<PerTestCoverageProvider>(&()),
-        ) {
+        if !tests_are_partial(cx)
+            && let (Ok(Outcome::Known(graph)), Ok(Outcome::Known(coverage))) = (
+                cx.get::<BuildGraphProvider>(&()),
+                cx.get::<PerTestCoverageProvider>(&()),
+            )
+        {
             report.oracle_gaps = Some(oracle_gaps(&graph, &coverage, &results));
         }
     }
     report
+}
+
+/// Returns `true` if the run leaves out tests of the workspace.
+fn tests_are_partial(cx: &Cx) -> bool {
+    cx.config
+        .get::<CargoConfig>()
+        .is_some_and(|cargo| cargo.tests.is_partial())
 }
 
 #[cfg(test)]
@@ -149,6 +175,7 @@ pub(crate) mod fixture {
                 membership: Membership::Workspace,
                 source: PackageSource::Path,
                 targets: vec![TargetName::new("demo"), TargetName::new("my-tests")],
+                library: Some(TargetName::new("demo")),
             }],
         }
     }

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{CheckId, Finding, FindingId, Level, OracleGaps, Soundness, Unknown};
+use crate::{CheckId, Finding, FindingId, Level, OracleGaps, Soundness, Unknown, UnknownCause};
 
 /// A check that did not run because a fact was unknown.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,6 +131,28 @@ impl Report {
         self.findings
             .iter()
             .any(|finding| finding.soundness >= minimum)
+    }
+
+    /// Returns `true` if a check failed, or if zermelo skipped a check because
+    /// of a failure, such as a build with errors.
+    ///
+    /// ```
+    /// use zermelo_core::{CheckId, Level, Report, SkippedCheck, Unknown};
+    ///
+    /// let mut report = Report::new(Level::Fast);
+    /// let check = CheckId::new("demo");
+    /// report.skipped.push(SkippedCheck { check: check.clone(), unknown: Unknown::new("no tool") });
+    /// assert!(!report.has_failures());
+    /// report.skipped.push(SkippedCheck { check, unknown: Unknown::failure("no build") });
+    /// assert!(report.has_failures());
+    /// ```
+    #[must_use]
+    pub fn has_failures(&self) -> bool {
+        !self.failures.is_empty()
+            || self
+                .skipped
+                .iter()
+                .any(|skipped| skipped.unknown.cause == UnknownCause::Failure)
     }
 
     /// Returns the finding with the identifier `id`, if it exists.

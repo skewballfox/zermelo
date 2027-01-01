@@ -2,7 +2,7 @@ use std::fmt;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use cargo_metadata::semver::Version;
-use cargo_metadata::{MetadataCommand, Package};
+use cargo_metadata::{CrateType, MetadataCommand, Package};
 use serde::{Deserialize, Serialize};
 use zermelo_core::{
     Config, Cost, Fact, Facts, Fingerprint, Outcome, PackageName, Provider, TargetName,
@@ -129,6 +129,8 @@ pub struct PackageInfo {
     pub source: PackageSource,
     /// The names of the Cargo targets of the package.
     pub targets: Vec<TargetName>,
+    /// The name of the library target, if the package has a library.
+    pub library: Option<TargetName>,
 }
 
 /// The package that owns a source file.
@@ -179,6 +181,7 @@ impl FileOwner {
 ///     membership,
 ///     source: PackageSource::Path,
 ///     targets: Vec::new(),
+///     library: None,
 /// };
 /// let graph = BuildGraph {
 ///     workspace_root: "/work".into(),
@@ -347,6 +350,11 @@ fn package_info(package: &Package, member: bool) -> PackageInfo {
             .iter()
             .map(|target| TargetName::new(target.name.clone()))
             .collect(),
+        library: package
+            .targets
+            .iter()
+            .find(|target| !target.is_example() && !target.crate_types.contains(&CrateType::Bin))
+            .map(|target| TargetName::new(target.name.clone())),
     }
 }
 

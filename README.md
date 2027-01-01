@@ -30,7 +30,7 @@ rustup component add llvm-tools-preview
 cargo install --path crates/zermelo-cli
 ```
 
-If you installed LLVM yourself, zermelo can use your copy, as long as its major version matches rustc's. To choose the tools yourself, set `LLVM_PROFDATA` and `LLVM_COV`.
+If you installed LLVM yourself, zermelo can use your copy, as long as its major version matches rustc's. To choose the tools yourself, set `LLVM_PROFDATA` and `LLVM_COV`. If one of these paths does not work, zermelo skips the checks that need it and exits with status 2.
 
 For `--level standard`, zermelo also needs a pinned nightly toolchain with the `rustc-dev` component, and its own compiler driver. zermelo installs both with rustup the first time that it needs them. The toolchain download is about 1 GB, and it does not change your default toolchain. To install them before the first run, for example in a CI image, run:
 
@@ -86,10 +86,22 @@ cargo zermelo explain Z5ea4c13637
 | `--gap-rows <N>` | `10` | Sets how many files and functions the oracle gap list shows. `0` hides the list. JSON always has all rows. |
 | `--manifest-path <PATH>` | nearest `Cargo.toml` | Sets the workspace to check. |
 | `--jobs <N>`, `-j` | number of CPUs | Sets how many tests run at the same time. |
+| `--package <NAME>`, `-p` | all packages | Uses only the tests of this package. You can repeat it. |
+| `--lib`, `--test <NAME>`, `--bin <NAME>` | all targets | Uses only the unit tests of libraries, this integration test, or the unit tests of this binary. You can combine and repeat them. |
 | `--coverage all\|workspace` | `all` | Sets which crates zermelo measures. `workspace` leaves out the dependencies, which makes each test faster in a workspace with large dependencies. The findings are the same. It replaces your own `RUSTC_WORKSPACE_WRAPPER`, if you have one. |
 | `--test-timeout <SECONDS>` | `300` | Stops a test that runs longer than this. |
 | `--quiet`, `-q` | off | Hides progress messages. |
 | `--no-install` | off | Does not install the nightly toolchain or the driver. Checks that need them are skipped. `CARGO_NET_OFFLINE=true` has the same effect. |
+
+## Run a part of the tests
+
+To leave out tests that need a service, such as a database, select packages or test targets as in `cargo test`:
+
+```sh
+cargo zermelo -p my-crate --lib
+```
+
+The coverage and the findings are then only about the selected tests. A finding that compares tests does not know the other tests. zermelo skips `pseudo-tested-function` and the oracle gap, because a test that did not run can check the function.
 
 ## Use it in CI
 
@@ -99,13 +111,17 @@ Exit statuses:
 
 - `0`: no findings at or above the `--fail-on` level
 - `1`: at least one finding at or above the `--fail-on` level
-- `2`: a check failed, or zermelo could not run
+- `2`: a check failed, zermelo skipped a check because a build or an installation failed, or zermelo could not run
+
+zermelo also skips a check if a tool that it needs is not installed. This does not change the exit status.
 
 To make later runs fast, cache `target/zermelo/cache` between CI runs. For `--level standard`, also cache `~/.rustup/toolchains/nightly-2026-12-16-*` and `~/.cargo/zermelo`, or run `cargo zermelo setup` in your CI image.
 
 ## How caching works
 
 zermelo stores expensive results, such as per-test coverage, in `target/zermelo/cache`. A result is reused only if nothing it depends on has changed: the source files, `Cargo.lock`, the Rust toolchain, the compiler flags, and the LLVM version. If you change any of these, zermelo computes the result again.
+
+If you stop a run, the next run continues. It does not repeat the tests and the mutants that ended, if nothing changed.
 
 ## Known limits
 
@@ -114,6 +130,7 @@ The most important limits today:
 - Doc tests are not run.
 - Tests with a custom harness (`harness = false`) are skipped and listed in the report.
 - The test code and library code split uses file and module names, so it can be wrong.
+- `no-workspace-mentions` does not see that a test opens a workspace file by its path, so such a finding can be wrong.
 - `no-workspace-mentions` makes no claim if a workspace crate has `#[no_mangle]`, `#[export_name]`, `#[used]` or `#[link_section]` items, or a `#[global_allocator]`.
 
 [docs/LIMITATIONS.md](docs/LIMITATIONS.md) has the full list, with the effect of each limit and possible ways to remove it.

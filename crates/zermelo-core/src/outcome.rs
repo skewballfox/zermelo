@@ -67,6 +67,25 @@ impl<T> Outcome<T> {
     }
 }
 
+/// Tells if a step without a result failed.
+///
+/// ```
+/// use zermelo_core::{Unknown, UnknownCause};
+///
+/// assert_eq!(Unknown::new("not installed").cause, UnknownCause::NotAvailable);
+/// assert_eq!(Unknown::failure("the build failed").cause, UnknownCause::Failure);
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UnknownCause {
+    /// The step cannot run here, or it cannot make a claim. An example is a
+    /// tool that is not installed.
+    #[default]
+    NotAvailable,
+    /// The step started and failed. An example is a build with errors.
+    Failure,
+}
+
 /// The reason that a step has no result, and an optional instruction to
 /// correct the cause.
 ///
@@ -84,6 +103,9 @@ impl<T> Outcome<T> {
 pub struct Unknown {
     /// The reason that the step has no result.
     pub reason: String,
+    /// Tells if the step failed.
+    #[serde(default)]
+    pub cause: UnknownCause,
     /// An instruction to correct the cause, if one is available.
     pub hint: Option<String>,
 }
@@ -94,7 +116,23 @@ impl Unknown {
     pub fn new(reason: impl Into<String>) -> Self {
         Self {
             reason: reason.into(),
+            cause: UnknownCause::NotAvailable,
             hint: None,
+        }
+    }
+
+    /// Makes an `Unknown` for a step that started and failed.
+    ///
+    /// ```
+    /// use zermelo_core::Unknown;
+    ///
+    /// assert_eq!(Unknown::failure("the build failed").reason, "the build failed");
+    /// ```
+    #[must_use]
+    pub fn failure(reason: impl Into<String>) -> Self {
+        Self {
+            cause: UnknownCause::Failure,
+            ..Self::new(reason)
         }
     }
 

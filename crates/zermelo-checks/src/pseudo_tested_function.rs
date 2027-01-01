@@ -3,8 +3,10 @@ use std::collections::BTreeSet;
 use zermelo_cargo::{MutantResults, MutantResultsProvider, MutatedFunction};
 use zermelo_core::{
     BoxError, Check, CheckId, Cx, Finding, Level, Outcome, Requirement, Soundness, Subject, TestId,
-    known,
+    Unknown, known,
 };
+
+use crate::tests_are_partial;
 
 /// Finds functions that tests run, but whose result no test checks.
 ///
@@ -56,6 +58,11 @@ impl Check for PseudoTestedFunction {
     }
 
     fn run(&self, cx: &mut Cx) -> Result<Outcome<Vec<Finding>>, BoxError> {
+        if tests_are_partial(cx) {
+            return Ok(Outcome::Unknown(Unknown::new(
+                "only a part of the tests ran, and another test can check the functions",
+            )));
+        }
         let results = known!(cx.get::<MutantResultsProvider>(&())?);
         Ok(Outcome::Known(pseudo_tested_function(&results)))
     }
